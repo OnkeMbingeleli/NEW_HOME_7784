@@ -1,44 +1,81 @@
-# CODETA — Setup
+# CODETA setup
 
-This is your real app: TanStack Start (React, SSR) frontend + server-function
-backend, deployed to Cloudflare Workers, backed by Supabase (Postgres + Auth + Realtime).
+CODETA uses a Node.js server, its own MySQL database (`codeta_db`), and
+Cloudflare R2 for patrol evidence. The MySQL Workbench connection name
+(`newhome`) identifies the server connection; it is not the application
+database. CODETA must not use or alter the separate `futurepath` database.
 
-## What was fixed to make this build
-- Added missing `vite.config.ts`, `src/server.ts`, `src/start.ts`,
-  `src/integrations/supabase/client.ts` + `client.server.ts`, `src/lib/utils.ts`
-  — these existed in your Lovable project but were missing from the GitHub push.
-- Fixed a real security bug: the `admin*` functions in `src/lib/subhead.functions.ts`
-  had no server-side authorization check — anyone could call them directly and
-  bypass the UI's staff-only guard. Now they verify a staff Supabase session first.
-- Verified: `npm install` + `npm run build` (client + SSR) both complete with
-  zero errors and zero warnings.
+## Requirements
 
-## IMPORTANT: two Supabase projects exist — pick one
-- `mbbiewnjsjwxknskbltz` (mentioned earlier)
-- `zfqoeertslezikqpsmez` (what this repo's .env actually points to)
-Check both in supabase.com/dashboard, confirm which has your real data/users,
-and make sure `.env` below matches that project.
+- Node.js 22.12+ (or 20.19+)
+- MySQL 8+
+- Cloudflare R2 credentials for patrol evidence uploads
 
-## 1. Install
-    npm install
+## Configure MySQL
 
-## 2. Configure environment
-`.env` is already included with the anon (public) key — safe to keep, it's
-protected by Row Level Security. Confirm the URL matches the project you chose above.
+Create an ignored local `.env.mysql` file in the project root:
 
-## 3. Apply the database schema
-In Supabase Dashboard → SQL Editor, run the 4 files in `supabase/migrations/`
-in filename order (they're timestamped, so alphabetical = correct order).
+```dotenv
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=codeta_db
+DB_USERNAME=codeta_app
+DB_PASSWORD=replace_with_a_private_password
+```
 
-## 4. Make yourself super_admin
-Sign up once via the app's /login page, then in SQL Editor:
-    select id, email from auth.users;
-    insert into public.user_roles (user_id, role) values ('<your-uid>', 'super_admin');
+Use a dedicated MySQL account with access only to the CODETA tables. Do not use
+the MySQL `root` account in a deployed application. `.env.mysql` is gitignored.
 
-## 5. Run it
-    npm run dev        # local dev server
-    npm run build       # production build (verified working)
-    npm run preview     # preview the production build
+The migration creates `codeta_db` if needed and creates CODETA tables only
+inside that database. Never point CODETA's `.env.mysql` at `futurepath`.
 
-## 6. Deploy (Cloudflare Workers, per wrangler.jsonc)
-    npx wrangler deploy
+## Install and migrate
+
+```sh
+npm install
+npm run db:migrate
+```
+
+The migration runner applies numbered SQL files in order. The migrations create
+`codeta_` tables and seed the baseline branch, ranks, settings, and the supplied
+pickup/drop-off timetable data in `codeta_route_services`. These timetable
+services are separate from operational routes in `codeta_routes`; timetable
+numbers are not used to invent operational route codes. The migration does not
+alter or delete any other database.
+
+## Create the first staff account
+
+Set these variables in the local shell, then run `npm run setup:staff`:
+
+```text
+CODETA_USER_EMAIL
+CODETA_USER_PASSWORD  (12 or more characters)
+CODETA_USER_NAME
+CODETA_USER_ROLE      (master_key, super_admin, management, marshal, patroller)
+```
+
+The script stores a salted scrypt password hash and never prints the password.
+New account creation is deliberately an explicit server-side setup action;
+public sign-up is not enabled.
+
+## R2 evidence storage
+
+Configure these server-only variables for patrol evidence:
+
+```dotenv
+R2_ACCOUNT_ID=...
+R2_ACCESS_KEY_ID=...
+R2_SECRET_ACCESS_KEY=...
+R2_BUCKET=...
+```
+
+## Run and build
+
+```sh
+npm run dev
+npm run build
+npm start
+```
+
+`npm start` loads `.env.mysql` in the Node runtime. Never expose database or R2
+credentials through `VITE_` variables.

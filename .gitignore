@@ -10,19 +10,22 @@ lerna-debug.log*
 node_modules
 dist
 .env
+.env.mysql
 .env.*
 !.env.example
 dist-ssr
 .output
 .vinxi
 .tanstack/**
+.fallow/
 .nitro
 *.local
+*.tsbuildinfo
+mysql-schema.sql
 
-# Wrangler / Cloudflare
+# Local runtime configuration
 .wrangler/
 .dev.vars
-supabase/.temp/
 
 # Editor directories and files
 .vscode/*
@@ -34,3 +37,5 @@ supabase/.temp/
 *.njsproj
 *.sln
 *.sw?
+
+/generated/prisma
