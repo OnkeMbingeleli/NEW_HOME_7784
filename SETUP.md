@@ -1,63 +1,29 @@
 # CODETA setup
 
-CODETA currently uses a Node.js server, its own MySQL database (`codeta_db`),
-and Cloudflare R2 for patrol evidence. The MySQL Workbench connection name
-(`newhome`) identifies the server connection; it is not the application
-database. CODETA must not use or alter the separate `futurepath` database.
+CODETA's server is wired to use PostgreSQL on the Supabase project
+`mbbiewnjsjwxknskbltz`. The PostgreSQL driver and runtime adapter are installed;
+the application, staff provisioning scripts, and migration command use
+`DATABASE_URL`. The converted schema and seed data live in
+`backend/supabase/migrations`. MySQL files in `backend/mysql` are retained as
+the source schema and for legacy tooling; they are not used by the app runtime.
+The live database is not migrated until you configure `.env.supabase` and run
+the migration command below.
 
-## Supabase PostgreSQL schema
+## Configure Supabase
 
-`backend/supabase/migrations/20261202000000_codeta_mysql_schema.sql` is the
-PostgreSQL schema equivalent of the MySQL migrations `001`–`004`. It creates
-the corresponding `public.codeta_*` tables, indexes, constraints, timestamp
-triggers, and baseline branch/rank/settings records. The `codeta_` prefix
-keeps these tables separate from the existing unprefixed Supabase schema.
-Row-level security is enabled, and direct `anon`/`authenticated` access is
-revoked; only server-side `service_role` access is granted.
+1. Copy `.env.example` to an ignored local `.env.supabase`.
+2. Set `DATABASE_URL` to the PostgreSQL connection URI from Supabase Dashboard
+   → **Connect**. Use the actual database password locally; do not put it in
+   chat or commit it. The direct host may require IPv6; use the Supabase session
+   pooler URI if your network cannot reach it.
+3. Keep the database URI server-only. Do not use the publishable key or expose
+   a secret key as a browser variable.
+4. Configure the `R2_*` variables in `.env.supabase` for patrol evidence
+   storage, if needed.
 
-To create the tables in Supabase, open the SQL Editor for the intended project,
-review and run that migration file. This creates the schema only: it does not
-copy existing MySQL records. Back up the project before applying schema
-changes.
-
-This migration does not switch the running application to Supabase. The
-application server and its `db:migrate` command still use MySQL and
-`.env.mysql`; the Supabase publishable key is not a database password. Do not
-put a Supabase secret/service-role key or database password in browser
-variables or commit them. A separate backend change is required before the
-application can use these PostgreSQL tables.
-
-## Requirements
-
-- Node.js 22.12+ (or 20.19+)
-- MySQL 8+
-- Cloudflare R2 credentials for patrol evidence uploads
-
-## Configure MySQL
-
-Create an ignored local `.env.mysql` file in the project root:
-
-```dotenv
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_DATABASE=codeta_db
-DB_USERNAME=codeta_app
-DB_PASSWORD=replace_with_a_private_password
-```
-
-Use a dedicated MySQL account with privileges scoped to `codeta_db` (including
-table creation and alteration for migrations). Do not grant global database
-creation privileges or use the MySQL `root` account in a deployed application.
-`.env.mysql` is gitignored.
-
-Create the `codeta_db` schema first by opening and executing
-`backend/mysql/000_create_database.sql` in MySQL Workbench using an
-administrator connection.
-
-Then grant the application account access to that schema only and configure
-`.env.mysql`. The migration runner connects directly to `codeta_db` and does
-not require global database-creation privileges. Never point CODETA's
-`.env.mysql` at `futurepath`.
+`.env.supabase` is gitignored. If a Supabase secret key was previously shared,
+rotate it in the Supabase dashboard. The application uses the database URI,
+not that API key.
 
 ## Install and migrate
 
@@ -66,21 +32,40 @@ npm install
 npm run db:migrate
 ```
 
-`npm run db:migrate` applies table migrations `001`–`004` in `backend/mysql`.
-It expects `codeta_db` to exist and uses only that schema. To use Workbench,
-execute `000_create_database.sql` as an administrator, then open and run
-`001_codeta_schema.sql`, `002_route_services_seed.sql`,
-`003_driver_shifts.sql`, and `004_transport_operations.sql` in order. Each
-script explicitly selects `codeta_db`; none targets `futurepath`. The
-migrations create `codeta_` tables and seed the baseline branch, ranks,
-settings, and supplied pickup/drop-off timetable data in
-`codeta_route_services`. These timetable services are separate from operational
-routes in `codeta_routes`; timetable numbers are not used to invent operational
-route codes.
+The migration runner applies the ordered SQL files in
+`backend/supabase/migrations` and tracks completed files in
+`public.codeta_schema_migrations`. Migrations are transactional and can safely
+be re-run. Review and back up the target Supabase database before the first
+run. The first schema migration creates the PostgreSQL equivalents of MySQL
+migrations `001`–`004`, including prefixed `public.codeta_*` tables, indexes,
+constraints, timestamps, and baseline records. The following migration seeds
+the supplied route timetable. This creates schema and baseline data; it does
+not copy existing MySQL records.
 
-The `codeta_db_codeta_*.sql` files are table exports, not migration scripts.
-Some contain database records and use `DROP TABLE`; do not run them to install
-or update CODETA. Keep them private and back them up separately.
+The `codeta_` prefix avoids collisions with existing unprefixed Supabase
+tables. Row-level security is enabled and direct API roles are restricted;
+the app uses a server-side PostgreSQL connection. Use only a trusted server
+environment for the database URI.
+
+## Run the application
+
+```sh
+npm run dev
+npm run build
+npm start
+```
+
+These commands load `.env.supabase`. Node.js 22.12+ (or 20.19+) is required.
+`npm run setup:staff` provisions one staff account using the
+`CODETA_USER_EMAIL`, `CODETA_USER_PASSWORD`, `CODETA_USER_NAME`, and
+`CODETA_USER_ROLE` environment variables. `npm run setup:five` provisions the
+initial staff set and route office; use it only after migrations and provide
+its required route and office coordinates.
+
+The MySQL export files named `codeta_db_codeta_*.sql` are not migration
+scripts. Some contain data and use `DROP TABLE`; do not execute them as an
+installation step. No existing MySQL account or records are automatically
+copied into Supabase.
 
 ## Driver roster and shifts
 
@@ -148,5 +133,5 @@ npm run build
 npm start
 ```
 
-`npm start` loads `.env.mysql` in the Node runtime. Never expose database or R2
-credentials through `VITE_` variables.
+`npm start` loads `.env.supabase` in the Node runtime. Never expose database or
+R2 credentials through `VITE_` variables.

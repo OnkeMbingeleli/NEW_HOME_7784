@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeader } from "@tanstack/react-start/server";
 import { createHash, randomBytes, randomUUID, pbkdf2Sync, timingSafeEqual } from "node:crypto";
-import type { RowDataPacket } from "mysql2/promise";
+import type { RowDataPacket } from "@/lib/database.server";
 import { z } from "zod";
 import { requireStaff } from "@/lib/auth.server";
 import { mysqlPool } from "@/lib/mysql.server";

@@ -6,7 +6,7 @@ import {
   scrypt as scryptCallback,
   timingSafeEqual,
 } from "node:crypto";
-import type { RowDataPacket } from "mysql2/promise";
+import type { RowDataPacket } from "@/lib/database.server";
 import { mysqlPool } from "@/lib/mysql.server";
 
 const SESSION_COOKIE = "codeta_session";
@@ -120,7 +120,9 @@ export async function signInWithPassword(data: { email: string; password: string
   try {
     await connection.beginTransaction();
     await connection.execute(
-      "INSERT IGNORE INTO codeta_login_attempts (email_hash, failed_attempts) VALUES (?, 0)",
+      `INSERT INTO codeta_login_attempts (email_hash, failed_attempts)
+       VALUES (?, 0)
+       ON CONFLICT (email_hash) DO NOTHING`,
       [emailHash],
     );
     const [attemptRows] = await connection.execute<RowDataPacket[]>(

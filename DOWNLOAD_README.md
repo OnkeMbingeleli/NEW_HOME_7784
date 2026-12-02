@@ -1,22 +1,18 @@
 # Kuwait Branch — source download
 
 This is a source-code delivery, not an already-hosted or preconfigured database.
-The current implementation is React + TanStack Start on Node.js, backed by
-MySQL 8 and optional Cloudflare R2 evidence storage. It preserves the imported
-project's stack rather than silently replacing it with Flask/PostgreSQL.
+The current implementation is React + TanStack Start on Node.js, wired to the
+Supabase PostgreSQL project and optional Cloudflare R2 evidence storage. A
+valid local database URI and migration run are required before it is live.
 
 ## Start locally
 
-1. Install Node.js 22.12+ and MySQL 8. Python 3 is only needed to rebuild the ZIP.
-2. In MySQL Workbench, open and execute
-   `backend/mysql/000_create_database.sql` with an administrator connection.
-   Grant the application account access to this schema only. Copy
-   `.env.example` to the ignored `.env.mysql` file, fill in that account's
-   credentials, and configure MySQL to use UTC. Never use `futurepath`.
-   Cloudflare R2 values are needed for evidence photos, not basic load logging.
-3. Run `npm ci`, then `npm run db:migrate`. Alternatively, in Workbench open and
-   execute `backend/mysql/001_codeta_schema.sql` through
-   `backend/mysql/004_transport_operations.sql` in numeric order.
+1. Install Node.js 22.12+. Python 3 is only needed to rebuild the ZIP.
+2. Copy `.env.example` to the ignored `.env.supabase` file and set
+   `DATABASE_URL` from Supabase Dashboard → Connect. Add Cloudflare R2 values
+   if patrol evidence uploads are required. Never commit the database URI.
+3. Run `npm ci`, then `npm run db:migrate` to create the converted PostgreSQL
+   tables and seed the route timetable. This does not copy MySQL records.
 4. Use the five-login command below, explicitly selecting an existing route or
    providing a real route name/code for first-time setup. Alternatively create
    just the initial administrator with `npm run setup:staff` in `SETUP.md`.
@@ -69,10 +65,9 @@ If you created a different bootstrap administrator first, this command may creat
 the second allowed administrator, but it never bypasses the two-person limit.
 Legacy Master Key accounts count towards that limit.
 
-**These accounts were not activated in the Make environment.** The last
-database connection attempt returned `ECONNREFUSED`. Running a setup command
-successfully against your configured MySQL server is what activates the logins.
-Do not mistake the identifiers above for already-working accounts.
+**These accounts are not active until setup succeeds against the configured
+Supabase database.** The identifiers above are generated account names, not
+working credentials.
 
 ## QR scanning and stickers
 
@@ -115,7 +110,7 @@ Do not mistake the identifiers above for already-working accounts.
 
 ## Important remaining work / release gates
 
-- Connect MySQL and verify real sign-ins, permissions and database transactions.
+- Configure Supabase and verify real sign-ins, permissions and database transactions.
 - Configure R2 and verify upload, cleanup, signed evidence viewing and permissions.
 - Test all screens with real branch data, two concurrent marshals and two admins.
 - Scheduled email, automatic monthly PDF delivery, managed backups, production

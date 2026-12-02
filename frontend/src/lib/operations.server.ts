@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RowDataPacket } from "mysql2/promise";
+import type { RowDataPacket } from "@/lib/database.server";
 import { requireStaff } from "@/lib/auth.server";
 import { mysqlPool } from "@/lib/mysql.server";
 
@@ -18,7 +18,10 @@ export async function updateOperations(data: Operation) {
         ["inspection_form_enabled", data.inspections],
       ] as const) {
         await connection.execute(
-          "INSERT INTO codeta_app_settings (setting_key,setting_value) VALUES (?,?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)",
+          `INSERT INTO codeta_app_settings (setting_key,setting_value)
+           VALUES (?,?)
+           ON CONFLICT (setting_key)
+           DO UPDATE SET setting_value = EXCLUDED.setting_value`,
           [key, JSON.stringify(value)],
         );
       }
@@ -64,8 +67,8 @@ export async function ownerMonthlyReport({ month, ownerId }: { month: string; ow
   const [vehicles] = await mysqlPool.execute<RowDataPacket[]>(
     `SELECT v.id,v.number_plate,v.make,v.model,v.seats,COALESCE(r.name,'Unassigned') AS route,
        COUNT(l.id) AS loads,
-       COALESCE(SUM(l.direction='outbound'),0) AS outbound,
-       COALESCE(SUM(l.direction='inbound'),0) AS inbound
+       COUNT(*) FILTER (WHERE l.direction='outbound') AS outbound,
+       COUNT(*) FILTER (WHERE l.direction='inbound') AS inbound
      FROM codeta_vehicles v LEFT JOIN codeta_routes r ON r.id=v.primary_route_id
      LEFT JOIN codeta_loads l ON l.vehicle_id=v.id AND l.recorded_at>=? AND l.recorded_at<?
      WHERE v.owner_id=? GROUP BY v.id,v.number_plate,v.make,v.model,v.seats,r.name ORDER BY v.number_plate`,

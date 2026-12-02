@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { DeleteObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { ResultSetHeader, RowDataPacket } from "@/lib/database.server";
 import { z } from "zod";
 import { currentUser, requireAdmin, requireUser } from "@/lib/auth.server";
 import { mysqlPool } from "@/lib/mysql.server";
@@ -659,7 +659,7 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
               WHERE number_plate = ?
                 AND recorded_at >= ?
                 AND recorded_at < ?
-             ON DUPLICATE KEY UPDATE load_count = load_count`,
+              ON CONFLICT (number_plate, load_date) DO NOTHING`,
             [plate, plate, sqlUtc(dayStart), sqlUtc(new Date(dayStart.getTime() + 86400000))],
           );
           const [counterRows] = await connection.execute<RowDataPacket[]>(
@@ -695,7 +695,7 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
           await connection.execute(
             `UPDATE codeta_dispatch_queue
                 SET overtaken_count=overtaken_count+1,
-                    status=IF(overtaken_count+1>=3,'removed','away')
+                    status=CASE WHEN overtaken_count+1>=3 THEN 'removed' ELSE 'away' END
               WHERE branch_id=? AND route_id=? AND rank_id=?
                 AND operating_date=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+02:00'))
                 AND status='away' AND id<>?`,

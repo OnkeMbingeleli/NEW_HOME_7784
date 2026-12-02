@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RowDataPacket } from "mysql2/promise";
+import type { RowDataPacket } from "@/lib/database.server";
 import { requireUser, type CodetaUser } from "@/lib/auth.server";
 import { mysqlPool } from "@/lib/mysql.server";
 

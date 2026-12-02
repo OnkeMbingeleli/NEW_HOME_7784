@@ -1,6 +1,6 @@
 import { requireUser } from "@/lib/auth.server";
 import { mysqlPool } from "@/lib/mysql.server";
-import type { RowDataPacket } from "mysql2/promise";
+import type { RowDataPacket } from "@/lib/database.server";
 
 export async function resolveSticker(data: { plate: string; token: string }) {
   const user = await requireUser();
