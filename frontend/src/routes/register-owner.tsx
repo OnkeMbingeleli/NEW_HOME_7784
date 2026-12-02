@@ -36,8 +36,11 @@ type VehicleInput = {
 function RegisterOwnerPage() {
   const codetaDb = useCodetaDb();
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
-  const [routes, setRoutes] = useState<{ id: string; name: string }[]>([]);
+  const [routes, setRoutes] = useState<{ id: string; name: string; branch_id: string }[]>([]);
   const [branchId, setBranchId] = useState("");
+  const [optionsLoading, setOptionsLoading] = useState(true);
+  const [optionsError, setOptionsError] = useState("");
+  const [optionsRetry, setOptionsRetry] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -52,16 +55,47 @@ function RegisterOwnerPage() {
   ]);
 
   useEffect(() => {
-    (async () => {
-      const [{ data: b }, { data: r }] = await Promise.all([
-        codetaDb.from("branches").select("id,name").order("name"),
-        codetaDb.from("routes").select("id,name").order("name"),
-      ]);
-      setBranches(b ?? []);
-      setRoutes(r ?? []);
-      if (b?.length) setBranchId(b[0].id);
-    })();
-  }, []);
+    let active = true;
+    async function loadOptions() {
+      setOptionsLoading(true);
+      setOptionsError("");
+      try {
+        const [branchResult, routeResult] = await Promise.all([
+          codetaDb.from("branches").select("id,name").order("name"),
+          codetaDb.from("routes").select("id,name,branch_id").order("name"),
+        ]);
+        if (branchResult.error) throw new Error(branchResult.error.message);
+        if (routeResult.error) throw new Error(routeResult.error.message);
+        if (!active) return;
+        const branchOptions = branchResult.data ?? [];
+        setBranches(branchOptions);
+        setRoutes(routeResult.data ?? []);
+        setBranchId((current) =>
+          branchOptions.some((branch) => branch.id === current)
+            ? current
+            : (branchOptions[0]?.id ?? ""),
+        );
+      } catch (error) {
+        console.error("Could not load owner registration options.", error);
+        if (!active) return;
+        setBranches([]);
+        setRoutes([]);
+        setBranchId("");
+        setOptionsError(
+          "Could not load branch and route options. Check the Supabase connection and migrations, then retry.",
+        );
+      } finally {
+        if (active) setOptionsLoading(false);
+      }
+    }
+
+    void loadOptions();
+    return () => {
+      active = false;
+    };
+  }, [codetaDb, optionsRetry]);
+
+  const branchRoutes = routes.filter((route) => route.branch_id === branchId);
 
   function setVeh(i: number, patch: Partial<VehicleInput>) {
     setVehicles((vs) => vs.map((v, idx) => (idx === i ? { ...v, ...patch } : v)));
@@ -169,18 +203,65 @@ function RegisterOwnerPage() {
               </div>
               <div className="md:col-span-2">
                 <Label>Branch</Label>
-                <Select value={branchId} onValueChange={setBranchId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Pick branch" />
+                <Select
+                  value={branchId}
+                  onValueChange={(value) => {
+                    setBranchId(value);
+                    setVehicles((current) =>
+                      current.map((vehicle) => ({
+                        ...vehicle,
+                        primary_route_id: routes.some(
+                          (route) =>
+                            route.id === vehicle.primary_route_id && route.branch_id === value,
+                        )
+                          ? vehicle.primary_route_id
+                          : "",
+                      })),
+                    );
+                  }}
+                >
+                  <SelectTrigger
+                    disabled={optionsLoading || Boolean(optionsError) || !branches.length}
+                  >
+                    <SelectValue
+                      placeholder={optionsLoading ? "Loading branches…" : "Pick branch"}
+                    />
                   </SelectTrigger>
                   <SelectContent>
-                    {branches.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        {b.name}
+                    {branches.length ? (
+                      branches.map((branch) => (
+                        <SelectItem key={branch.id} value={branch.id}>
+                          {branch.name}
+                        </SelectItem>
+                      ))
+                    ) : (
+                      <SelectItem value="__no_branches__" disabled>
+                        No branches configured
                       </SelectItem>
-                    ))}
+                    )}
                   </SelectContent>
                 </Select>
+                {optionsError ? (
+                  <div className="mt-2 flex items-center justify-between gap-3" role="alert">
+                    <p className="text-sm text-destructive">{optionsError}</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setOptionsRetry((attempt) => attempt + 1)}
+                    >
+                      Retry
+                    </Button>
+                  </div>
+                ) : optionsLoading ? (
+                  <p className="mt-2 text-sm text-muted-foreground" role="status">
+                    Loading branches and routes…
+                  </p>
+                ) : branches.length === 0 ? (
+                  <p className="mt-2 text-sm text-muted-foreground" role="status">
+                    No branches are configured yet.
+                  </p>
+                ) : null}
               </div>
             </div>
           </section>
@@ -259,17 +340,32 @@ function RegisterOwnerPage() {
                       value={v.primary_route_id}
                       onValueChange={(val) => setVeh(i, { primary_route_id: val })}
                     >
-                      <SelectTrigger>
-                        <SelectValue placeholder="Pick route" />
+                      <SelectTrigger
+                        disabled={optionsLoading || Boolean(optionsError) || !branchId}
+                      >
+                        <SelectValue
+                          placeholder={optionsLoading ? "Loading routes…" : "Pick route"}
+                        />
                       </SelectTrigger>
                       <SelectContent>
-                        {routes.map((r) => (
-                          <SelectItem key={r.id} value={r.id}>
-                            {r.name}
+                        {branchRoutes.length ? (
+                          branchRoutes.map((route) => (
+                            <SelectItem key={route.id} value={route.id}>
+                              {route.name}
+                            </SelectItem>
+                          ))
+                        ) : (
+                          <SelectItem value="__no_routes__" disabled>
+                            No operational routes for this branch
                           </SelectItem>
-                        ))}
+                        )}
                       </SelectContent>
                     </Select>
+                    {!optionsLoading && !optionsError && branchId && branchRoutes.length === 0 && (
+                      <p className="mt-1 text-sm text-muted-foreground" role="status">
+                        Ask Head office to add an operational route for this branch.
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>

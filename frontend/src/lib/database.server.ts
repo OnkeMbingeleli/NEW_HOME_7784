@@ -25,6 +25,9 @@ function getConnectionString() {
   if (!url.password) {
     throw new Error("DATABASE_URL must include the Supabase database password.");
   }
+  if (/YOUR-DATABASE-PASSWORD/i.test(url.password)) {
+    throw new Error("Replace the DATABASE_URL password placeholder in .env.supabase.");
+  }
   return { connectionString, isLocal: ["localhost", "127.0.0.1", "::1"].includes(url.hostname) };
 }
 

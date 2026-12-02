@@ -46,6 +46,9 @@ export async function connect() {
   if (!parsedUrl.password) {
     throw new Error("DATABASE_URL must include the Supabase database password.");
   }
+  if (/YOUR-DATABASE-PASSWORD/i.test(parsedUrl.password)) {
+    throw new Error("Replace the DATABASE_URL password placeholder in .env.supabase.");
+  }
   const isLocal = ["localhost", "127.0.0.1", "::1"].includes(parsedUrl.hostname);
   const ssl = isLocal
     ? false
