@@ -1,3 +1,5 @@
+USE codeta_db;
+
 CREATE TABLE IF NOT EXISTS codeta_branches (
   id CHAR(36) NOT NULL PRIMARY KEY,
   name VARCHAR(120) NOT NULL,

@@ -2,10 +2,22 @@ import { createFileRoute, Link, Outlet, useRouterState, useNavigate } from "@tan
 import { useEffect } from "react";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
-import { LayoutDashboard, Users, UserCog, LogOut, ShieldAlert, MapPin } from "lucide-react";
+import {
+  LayoutDashboard,
+  Users,
+  UserCog,
+  LogOut,
+  ShieldAlert,
+  MapPin,
+  ChartNoAxesCombined,
+  Route as RouteIcon,
+  Settings2,
+  Milestone,
+} from "lucide-react";
+import { CodetaBrand } from "@/components/CodetaBrand";
 
 export const Route = createFileRoute("/admin")({
-  head: () => ({ meta: [{ title: "Admin — CODETA" }] }),
+  head: () => ({ meta: [{ title: "Head office — CODETA" }] }),
   component: AdminLayout,
 });
 
@@ -21,54 +33,70 @@ function AdminLayout() {
   }, [user, isStaff, loading, navigate]);
 
   const nav = [
-    { to: "/admin", label: "Dashboard", icon: LayoutDashboard },
+    { to: "/admin", label: "Movement overview", icon: LayoutDashboard },
+    { to: "/admin/reports", label: "Reports & insights", icon: ChartNoAxesCombined },
     { to: "/admin/owners", label: "Owners", icon: Users },
     { to: "/admin/patrol", label: "Patrol reports", icon: ShieldAlert },
-    { to: "/admin/subheads", label: "Subhead offices", icon: MapPin },
+    { to: "/admin/subheads", label: "Route offices", icon: MapPin },
     { to: "/admin/team", label: "Team & roles", icon: UserCog },
+    { to: "/admin/settings", label: "Operations settings", icon: Settings2 },
+    { to: "/long-distance", label: "Long-distance papers", icon: Milestone },
   ];
 
+  if (loading) return <div className="workspace-empty">Opening your workspace…</div>;
+  if (!user || !isStaff) return null;
+
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="flex items-center justify-between border-b border-border px-4 py-3">
-        <Link to="/" className="flex items-center gap-2">
-          <div className="grid h-8 w-8 place-items-center rounded-full bg-primary font-bold text-primary-foreground">
-            C
-          </div>
-          <span className="font-semibold">CODETA · Admin</span>
-        </Link>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={async () => {
-            await signOut();
-            await navigate({ to: "/" });
-          }}
-        >
-          <LogOut className="h-4 w-4" />
-        </Button>
+    <div className="workspace">
+      <header className="workspace-header">
+        <CodetaBrand detail="Head office" />
+        <div className="workspace-header-right">
+          <span className="workspace-context">
+            <span className="h-7 w-7 rounded-full bg-secondary text-primary grid place-items-center text-[10px] font-semibold">
+              {(user.user_metadata.full_name || user.email).slice(0, 1).toUpperCase()}
+            </span>
+            {user.user_metadata.full_name || user.email}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Sign out"
+            onClick={async () => {
+              await signOut();
+              await navigate({ to: "/" });
+            }}
+          >
+            <LogOut className="h-4 w-4" />
+            <span className="text-[11px]">Sign out</span>
+          </Button>
+        </div>
       </header>
-      <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 md:grid-cols-[200px_1fr]">
-        <nav className="space-y-1">
-          {nav.map((item) => {
-            const active = path === item.to;
-            return (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={`flex items-center gap-2 rounded-md px-3 py-2 text-sm ${
-                  active
-                    ? "bg-primary text-primary-foreground"
-                    : "text-foreground hover:bg-secondary"
-                }`}
-              >
-                <item.icon className="h-4 w-4" />
-                {item.label}
-              </Link>
-            );
-          })}
-        </nav>
-        <main>
+      <div className="workspace-grid">
+        <aside className="workspace-sidebar">
+          <p className="sidebar-overline">YOUR WORKSPACE</p>
+          <nav aria-label="Head office">
+            {nav.map((item) => {
+              const active = path === item.to;
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  aria-current={active ? "page" : undefined}
+                  className={`workspace-nav-item ${active ? "active" : ""}`}
+                >
+                  <item.icon className="h-4 w-4" />
+                  {item.label}
+                </Link>
+              );
+            })}
+          </nav>
+          <div className="sidebar-note">
+            <RouteIcon size={24} strokeWidth={1.4} />
+            <p>Every load counts.</p>
+            <span>A clearer picture of movement means a fairer network for everyone.</span>
+          </div>
+        </aside>
+        <main className="workspace-content">
           <Outlet />
         </main>
       </div>

@@ -175,7 +175,7 @@ function OwnerCard({
                   <DialogHeader>
                     <DialogTitle>QR Sticker — {v.number_plate}</DialogTitle>
                   </DialogHeader>
-                  <div className="flex justify-center py-4">
+                  <div className="sticker-print flex justify-center py-4">
                     <CodetaSticker
                       data={JSON.stringify({
                         p: v.number_plate,
@@ -183,6 +183,7 @@ function OwnerCard({
                         r: v.primary_route_id,
                         s: v.seats,
                         t: v.qr_token,
+                        b: owner.branch_id,
                       })}
                       ownerCode={owner.owner_code ?? ""}
                       plate={v.number_plate}

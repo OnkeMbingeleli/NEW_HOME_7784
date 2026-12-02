@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
 import { useCodetaDb } from "@/lib/mysql.adapter";
+import { CodetaBrand } from "@/components/CodetaBrand";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -120,12 +121,10 @@ function RegisterOwnerPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="px-6 py-4 border-b border-border flex items-center justify-between">
-        <Link to="/" className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-full bg-primary text-primary-foreground grid place-items-center font-bold">
-            C
-          </div>
-          <span className="font-semibold">CODETA</span>
+      <header className="workspace-header">
+        <CodetaBrand detail="Owner registration" />
+        <Link to="/login" className="workspace-signout">
+          Back to sign in
         </Link>
       </header>
       <main className="max-w-2xl mx-auto px-6 py-10">

@@ -1,13 +1,21 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useCodetaDb } from "@/lib/mysql.adapter";
 import { startOfSastDay } from "@/lib/time";
-import { toast } from "sonner";
-import { TrendingUp, MapPin, Truck, ArrowUpRight, AlertTriangle, Siren } from "lucide-react";
+import {
+  Activity,
+  ArrowDownLeft,
+  ArrowUpRight,
+  AlertTriangle,
+  MapPin,
+  RefreshCw,
+  Siren,
+  Truck,
+} from "lucide-react";
+import { MovementLegend, MovementPulse } from "@/components/MovementVisuals";
+import { MOVEMENT, movementStatus } from "@/lib/movement";
 
-export const Route = createFileRoute("/admin/")({
-  component: AdminDashboard,
-});
+export const Route = createFileRoute("/admin/")({ component: AdminDashboard });
 
 type Load = {
   id: string;
@@ -18,7 +26,6 @@ type Load = {
   recorded_at: string;
   overload: boolean;
 };
-
 type Incident = {
   id: string;
   kind: "route" | "emergency" | "vehicle" | "assistance";
@@ -26,6 +33,12 @@ type Incident = {
   detail: string;
   created_at: string;
 };
+const time = (value: string) =>
+  new Date(value).toLocaleTimeString("en-ZA", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Africa/Johannesburg",
+  });
 
 function AdminDashboard() {
   const codetaDb = useCodetaDb();
@@ -33,282 +46,571 @@ function AdminDashboard() {
   const [ranks, setRanks] = useState<Record<string, string>>({});
   const [routes, setRoutes] = useState<Record<string, string>>({});
   const [incidents, setIncidents] = useState<Incident[]>([]);
+  const [fetching, setFetching] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [allRanks, setAllRanks] = useState(false);
 
-  async function refresh() {
-    const startOfDay = startOfSastDay();
-    const [
-      { data: loadsData, error: loadsError },
-      { data: alertData, error: alertError },
-      { data: emergencyData, error: emergencyError },
-      { data: vehicleData, error: vehicleError },
-      { data: assistanceData, error: assistanceError },
-    ] = await Promise.all([
-      codetaDb
-        .from("loads")
-        .select("id,number_plate,rank_id,route_id,direction,recorded_at,overload")
-        .gte("recorded_at", startOfDay.toISOString())
-        .order("recorded_at", { ascending: false })
-        .limit(500),
-      codetaDb
-        .from("route_alerts")
-        .select("id,number_plate,description,created_at")
-        .gte("created_at", startOfDay.toISOString())
-        .order("created_at", { ascending: false })
-        .limit(20),
-      codetaDb
-        .from("emergency_reports")
-        .select("id,category,detail,created_at")
-        .gte("created_at", startOfDay.toISOString())
-        .order("created_at", { ascending: false })
-        .limit(20),
-      codetaDb
-        .from("vehicle_reports")
-        .select("id,number_plate,category,detail,created_at")
-        .gte("created_at", startOfDay.toISOString())
-        .order("created_at", { ascending: false })
-        .limit(20),
-      codetaDb
-        .from("assistance_requests")
-        .select("id,category,detail,created_at")
-        .gte("created_at", startOfDay.toISOString())
-        .order("created_at", { ascending: false })
-        .limit(20),
-    ]);
-    const error = loadsError ?? alertError ?? emergencyError ?? vehicleError ?? assistanceError;
-    if (error) return toast.error(`Could not load today's operations: ${error.message}`);
-    setLoads((loadsData ?? []) as Load[]);
-    setIncidents(
-      [
-        ...(alertData ?? []).map((alert) => ({
-          id: alert.id,
-          kind: "route" as const,
-          title: `Wrong-route attempt: ${alert.number_plate}`,
-          detail: alert.description,
-          created_at: alert.created_at,
-        })),
-        ...(emergencyData ?? []).map((report) => ({
-          id: report.id,
-          kind: "emergency" as const,
-          title: report.category.replace("_", " "),
-          detail: report.detail,
-          created_at: report.created_at,
-        })),
-        ...(vehicleData ?? []).map((report) => ({
-          id: report.id,
-          kind: "vehicle" as const,
-          title: `Vehicle report: ${report.number_plate} · ${report.category.replaceAll("_", " ")}`,
-          detail: report.detail,
-          created_at: report.created_at,
-        })),
-        ...(assistanceData ?? []).map((request) => ({
-          id: request.id,
-          kind: "assistance" as const,
-          title: `Assistance: ${request.category.replaceAll("_", " ")}`,
-          detail: request.detail,
-          created_at: request.created_at,
-        })),
-      ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
-    );
-  }
-
-  useEffect(() => {
-    (async () => {
-      const [{ data: r }, { data: rt }] = await Promise.all([
+  const refresh = useCallback(async () => {
+    setFetching(true);
+    try {
+      const start = startOfSastDay().toISOString();
+      const [
+        loadResult,
+        alertResult,
+        emergencyResult,
+        vehicleResult,
+        assistanceResult,
+        rankResult,
+        routeResult,
+      ] = await Promise.all([
+        codetaDb
+          .from("loads")
+          .select("id,number_plate,rank_id,route_id,direction,recorded_at,overload")
+          .gte("recorded_at", start)
+          .order("recorded_at", { ascending: false })
+          .limit(500),
+        codetaDb
+          .from("route_alerts")
+          .select("id,number_plate,description,created_at")
+          .gte("created_at", start)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        codetaDb
+          .from("emergency_reports")
+          .select("id,category,detail,created_at")
+          .gte("created_at", start)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        codetaDb
+          .from("vehicle_reports")
+          .select("id,number_plate,category,detail,created_at")
+          .gte("created_at", start)
+          .order("created_at", { ascending: false })
+          .limit(20),
+        codetaDb
+          .from("assistance_requests")
+          .select("id,category,detail,created_at")
+          .gte("created_at", start)
+          .order("created_at", { ascending: false })
+          .limit(20),
         codetaDb.from("ranks").select("id,name"),
         codetaDb.from("routes").select("id,name"),
       ]);
-      setRanks(Object.fromEntries((r ?? []).map((x) => [x.id, x.name])));
-      setRoutes(Object.fromEntries((rt ?? []).map((x) => [x.id, x.name])));
-      refresh();
-    })();
-    const ch = codetaDb
-      .channel("admin-loads")
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "loads" }, () =>
-        refresh(),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "route_alerts" }, () =>
-        refresh(),
-      )
-      .on("postgres_changes", { event: "*", schema: "public", table: "emergency_reports" }, () =>
-        refresh(),
-      )
-      .subscribe();
-    return () => {
-      codetaDb.removeChannel(ch);
-    };
-  }, []);
+      const failed = [
+        loadResult,
+        alertResult,
+        emergencyResult,
+        vehicleResult,
+        assistanceResult,
+        rankResult,
+        routeResult,
+      ].find((result) => result.error)?.error;
+      if (failed) throw new Error(failed.message);
+      setLoads((loadResult.data ?? []) as Load[]);
+      setRanks(Object.fromEntries((rankResult.data ?? []).map((rank) => [rank.id, rank.name])));
+      setRoutes(
+        Object.fromEntries((routeResult.data ?? []).map((route) => [route.id, route.name])),
+      );
+      setIncidents(
+        [
+          ...(alertResult.data ?? []).map((item) => ({
+            id: item.id,
+            kind: "route" as const,
+            title: `Wrong-route attempt · ${item.number_plate}`,
+            detail: item.description,
+            created_at: item.created_at,
+          })),
+          ...(emergencyResult.data ?? []).map((item) => ({
+            id: item.id,
+            kind: "emergency" as const,
+            title: item.category.replaceAll("_", " "),
+            detail: item.detail,
+            created_at: item.created_at,
+          })),
+          ...(vehicleResult.data ?? []).map((item) => ({
+            id: item.id,
+            kind: "vehicle" as const,
+            title: `Vehicle report · ${item.number_plate}`,
+            detail: item.detail,
+            created_at: item.created_at,
+          })),
+          ...(assistanceResult.data ?? []).map((item) => ({
+            id: item.id,
+            kind: "assistance" as const,
+            title: `Assistance · ${item.category.replaceAll("_", " ")}`,
+            detail: item.detail,
+            created_at: item.created_at,
+          })),
+        ].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()),
+      );
+      setUpdatedAt(new Date());
+      setNow(Date.now());
+      setLoaded(true);
+      setError(null);
+    } catch {
+      setError(
+        "We couldn’t update the network. Check your connection and try again. Any previous figures are retained.",
+      );
+    } finally {
+      setFetching(false);
+    }
+  }, [codetaDb]);
 
-  const byRank = useMemo(() => groupCount(loads, (l) => l.rank_id), [loads]);
-  const byRoute = useMemo(() => groupCount(loads, (l) => l.route_id), [loads]);
-  const outbound = loads.filter((l) => l.direction === "outbound").length;
-  const inbound = loads.filter((l) => l.direction === "inbound").length;
+  useEffect(() => {
+    void refresh();
+    const interval = window.setInterval(() => {
+      setNow(Date.now());
+      void refresh();
+    }, 30_000);
+    return () => {
+      clearInterval(interval);
+    };
+  }, [refresh]);
+
+  const outbound = loads.filter((load) => load.direction === "outbound").length;
+  const inbound = loads.length - outbound;
+  const activeRanks = Object.keys(ranks).filter(
+    (id) =>
+      movementStatus(loads.find((load) => load.rank_id === id)?.recorded_at ?? null, now) ===
+      "green",
+  ).length;
+  const hourly = useMemo(
+    () =>
+      Array.from({ length: 6 }, (_, index) => {
+        const items = loads.filter(
+          (load) => Math.floor(((new Date(load.recorded_at).getUTCHours() + 2) % 24) / 4) === index,
+        );
+        return {
+          hour: `${String(index * 4).padStart(2, "0")}:00`,
+          outbound: items.filter((load) => load.direction === "outbound").length,
+          inbound: items.filter((load) => load.direction === "inbound").length,
+        };
+      }),
+    [loads],
+  );
+  const chartMax = Math.max(3, ...hourly.flatMap((item) => [item.outbound, item.inbound]));
+  const outPercent = loads.length ? Math.round((outbound / loads.length) * 100) : 0;
+  const difference = Math.abs(outbound - inbound);
+  const flowLabel = !loads.length
+    ? "Waiting for movement"
+    : difference / loads.length <= 0.2
+      ? "Directions are balanced"
+      : outbound > inbound
+        ? "More taxis heading to town"
+        : "More taxis heading to township";
+  const rankItems = Object.entries(ranks)
+    .map(([id, name]) => ({
+      id,
+      name,
+      count: loads.filter((load) => load.rank_id === id).length,
+      last: loads.find((load) => load.rank_id === id)?.recorded_at ?? null,
+    }))
+    .sort((a, b) => b.count - a.count);
+  const routeItems = Object.entries(routes)
+    .map(([id, name]) => ({
+      id,
+      name,
+      count: loads.filter((load) => load.route_id === id).length,
+      last: loads.find((load) => load.route_id === id)?.recorded_at ?? null,
+    }))
+    .sort((a, b) => b.count - a.count);
+  const display = (value: number) => (loaded ? value.toLocaleString() : "—");
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Today's movement</h1>
-
-      <div className="grid sm:grid-cols-3 gap-3">
-        <Stat icon={Truck} label="Total loads today" value={loads.length} />
-        <Stat icon={ArrowUpRight} label="Township → Town" value={outbound} />
-        <Stat icon={TrendingUp} label="Town → Township" value={inbound} />
+    <div>
+      <div className="page-heading">
+        <div>
+          <p className="page-eyebrow">THE NETWORK, TOGETHER</p>
+          <h1>Today’s movement</h1>
+          <p>A clear view of our ranks, our routes, and the journeys between.</p>
+        </div>
+        <div className="page-heading-actions">
+          <div className="page-date">
+            {updatedAt
+              ? updatedAt.toLocaleDateString("en-ZA", {
+                  day: "numeric",
+                  month: "long",
+                  year: "numeric",
+                  timeZone: "Africa/Johannesburg",
+                })
+              : "Today · South Africa"}
+            <span className="block text-[9px] mt-1">
+              {updatedAt
+                ? `Updated ${time(updatedAt.toISOString())} SAST`
+                : "Waiting for network data"}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="p-2 rounded-md border border-border bg-card text-muted-foreground disabled:opacity-50"
+            aria-label="Refresh operations"
+            disabled={fetching}
+            onClick={() => void refresh()}
+          >
+            <RefreshCw size={14} className={fetching ? "animate-spin" : ""} />
+          </button>
+        </div>
       </div>
-
-      <div className="grid sm:grid-cols-2 gap-3">
-        <Stat
-          icon={AlertTriangle}
-          label="Wrong-route alerts"
-          value={incidents.filter((incident) => incident.kind === "route").length}
-        />
-        <Stat
-          icon={Siren}
-          label="Emergency reports"
-          value={incidents.filter((incident) => incident.kind === "emergency").length}
-        />
-        <Stat
-          icon={Truck}
-          label="Vehicle reports"
-          value={incidents.filter((incident) => incident.kind === "vehicle").length}
-        />
-        <Stat
-          icon={AlertTriangle}
-          label="Assistance requests"
-          value={incidents.filter((incident) => incident.kind === "assistance").length}
-        />
+      {error && (
+        <div className="operations-error" role="alert">
+          <AlertTriangle size={15} />
+          <span>{error}</span>
+          <button type="button" onClick={() => void refresh()} disabled={fetching}>
+            Try again
+          </button>
+        </div>
+      )}
+      <div className="metric-grid">
+        <div className="metric-card featured">
+          <div className="metric-label">
+            Recorded loads today <Truck size={15} />
+          </div>
+          <div className="metric-number">{display(loads.length)}</div>
+          <div className="metric-note">Every departure, accounted for.</div>
+        </div>
+        <div className="metric-card">
+          <div className="metric-label">
+            Ranks moving well <MapPin size={15} />
+          </div>
+          <div className="metric-number">
+            {display(activeRanks)}
+            <span className="text-sm text-muted-foreground font-normal">
+              {" "}
+              / {loaded ? Object.keys(ranks).length : "—"}
+            </span>
+          </div>
+          <div className="metric-note">A load in the last 15 minutes</div>
+        </div>
+        <div className="metric-card">
+          <div className="metric-label">
+            Vehicles on the move <Activity size={15} />
+          </div>
+          <div className="metric-number">
+            {display(new Set(loads.map((load) => load.number_plate)).size)}
+          </div>
+          <div className="metric-note">Distinct number plates recorded today</div>
+        </div>
+        <div className="metric-card">
+          <div className="metric-label">
+            Reported incidents <AlertTriangle size={15} />
+          </div>
+          <div className="metric-number">{display(incidents.length)}</div>
+          <div className="metric-note">
+            {loaded
+              ? `${incidents.filter((item) => item.kind === "emergency").length} emergency · ${incidents.filter((item) => item.kind === "route").length} wrong-route`
+              : "Awaiting today’s reports"}
+          </div>
+        </div>
       </div>
-
-      <div className="grid md:grid-cols-2 gap-6">
-        <Panel title="Loads by rank" icon={MapPin}>
-          <RankList items={byRank} labels={ranks} />
-        </Panel>
-        <Panel title="Loads by route" icon={TrendingUp}>
-          <RankList items={byRoute} labels={routes} />
-        </Panel>
-      </div>
-
-      <Panel title="Live feed" icon={Truck}>
-        <div className="space-y-2 max-h-96 overflow-auto">
-          {loads.slice(0, 30).map((l) => (
+      <div className="dashboard-columns">
+        <section className="workspace-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>The rhythm of the day</h2>
+              <p>Recorded loads in four-hour intervals · SAST</p>
+            </div>
+            <span className="status-tag">
+              {error ? "Update delayed" : loaded ? "Today" : "Loading…"}
+            </span>
+          </div>
+          <div className="panel-body">
             <div
-              key={l.id}
-              className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2"
+              className="operations-chart"
+              role="img"
+              aria-label={`Recorded loads by four-hour interval: ${hourly.map((item) => `${item.hour}, ${item.outbound} outbound, ${item.inbound} inbound`).join("; ")}`}
             >
-              <div>
-                <p className="font-mono font-semibold">{l.number_plate}</p>
-                <p className="text-xs text-muted-foreground">
-                  {ranks[l.rank_id] ?? "—"} · {routes[l.route_id] ?? "—"} ·{" "}
-                  {l.direction === "outbound" ? "→ Town" : "← Town"}
-                </p>
+              <div className="chart-axis">
+                <span>{chartMax}</span>
+                <span>{Math.round((chartMax * 2) / 3)}</span>
+                <span>{Math.round(chartMax / 3)}</span>
+                <span>0</span>
               </div>
-              <span className="text-xs text-muted-foreground">
-                {new Date(l.recorded_at).toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-                })}
+              <div className="chart-plot">
+                {hourly.map((item) => (
+                  <div
+                    className="chart-column"
+                    key={item.hour}
+                    title={`${item.hour}: ${item.outbound} to town, ${item.inbound} to township`}
+                  >
+                    <div
+                      className="chart-bar"
+                      style={{ height: `${(item.outbound / chartMax) * 100}%` }}
+                    />
+                    <div
+                      className="chart-bar inbound"
+                      style={{ height: `${(item.inbound / chartMax) * 100}%` }}
+                    />
+                    <span>{item.hour}</span>
+                  </div>
+                ))}
+              </div>
+              {!loads.length && (
+                <span className="absolute inset-0 grid place-items-center text-[10px] text-muted-foreground">
+                  {loaded
+                    ? "The first load will start the picture."
+                    : "Waiting for recorded movement…"}
+                </span>
+              )}
+            </div>
+            <div className="chart-key">
+              <span>
+                <i />
+                Township → Town
+              </span>
+              <span>
+                <i className="inbound" />
+                Town → Township
               </span>
             </div>
-          ))}
-          {loads.length === 0 && (
-            <p className="text-sm text-muted-foreground">No loads logged yet today.</p>
-          )}
-        </div>
-      </Panel>
-
-      <Panel title="Operational incidents" icon={AlertTriangle}>
-        <div className="space-y-2 max-h-80 overflow-auto">
-          {incidents.slice(0, 20).map((incident) => (
-            <div
-              key={`${incident.kind}-${incident.id}`}
-              className="rounded-lg border border-border bg-background px-3 py-2"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-sm font-medium capitalize">{incident.title}</p>
-                <span className="text-[10px] text-muted-foreground">
-                  {new Date(incident.created_at).toLocaleTimeString([], {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
+          </div>
+        </section>
+        <section className="workspace-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>A sense of balance</h2>
+              <p>How today’s loads move in each direction</p>
+            </div>
+            <ArrowUpRight size={16} className="text-muted-foreground" />
+          </div>
+          <div className="panel-body">
+            <div className="flow-balance">
+              <div
+                className="flow-ring"
+                style={
+                  {
+                    "--balance": `${outPercent}%`,
+                    ...(!loads.length ? { background: "var(--secondary)" } : {}),
+                  } as CSSProperties
+                }
+              >
+                <span>
+                  {loaded && loads.length ? `${outPercent}%` : "—"}
+                  <small>towards town</small>
                 </span>
               </div>
-              <p className="mt-1 text-xs text-muted-foreground">{incident.detail}</p>
+              <div className="flow-details">
+                <p>{loaded ? flowLabel : "Connecting to your network"}</p>
+                <span>
+                  {!loads.length
+                    ? "Direction balance appears as loads are logged."
+                    : difference / loads.length <= 0.2
+                      ? "Outbound and return loads are within 20% of the total."
+                      : "Compare outbound and return activity before making dispatch decisions."}
+                </span>
+              </div>
             </div>
-          ))}
-          {incidents.length === 0 && (
-            <p className="text-sm text-muted-foreground">No operational incidents today.</p>
-          )}
-        </div>
-      </Panel>
-    </div>
-  );
-}
-
-function Stat({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  value: number;
-}) {
-  return (
-    <div className="rounded-xl border border-border bg-card p-4">
-      <div className="flex items-center gap-2 text-muted-foreground text-sm">
-        <Icon className="h-4 w-4" />
-        {label}
+            <div className="flow-direction">
+              <span className="inline-flex items-center gap-2">
+                <ArrowUpRight size={13} /> Township → Town
+              </span>
+              <strong>{display(outbound)}</strong>
+            </div>
+            <div className="flow-direction">
+              <span className="inline-flex items-center gap-2">
+                <ArrowDownLeft size={13} /> Town → Township
+              </span>
+              <strong>{display(inbound)}</strong>
+            </div>
+          </div>
+        </section>
       </div>
-      <p className="text-3xl font-bold mt-1">{value}</p>
+      <div className="dashboard-columns equal">
+        <section className="workspace-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>At the ranks</h2>
+              <p>Recorded loads & recent movement</p>
+            </div>
+            {rankItems.length > 5 && (
+              <button
+                type="button"
+                className="text-[10px] text-primary"
+                onClick={() => setAllRanks(!allRanks)}
+              >
+                {allRanks ? "Show fewer" : "Show all"}
+              </button>
+            )}
+          </div>
+          <div className="panel-body">
+            <ActivityList
+              items={allRanks ? rankItems : rankItems.slice(0, 5)}
+              now={now}
+              loaded={loaded}
+            />
+          </div>
+        </section>
+        <section className="workspace-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Along the routes</h2>
+              <p>Most active routes by today’s loads</p>
+            </div>
+            <MapPin size={15} className="text-muted-foreground" />
+          </div>
+          <div className="panel-body">
+            <ActivityList items={routeItems.slice(0, 5)} now={now} loaded={loaded} />
+          </div>
+        </section>
+      </div>
+      <div className="mb-6">
+        <MovementLegend />
+        <p className="workspace-footnote mt-2!">
+          Green: last load ≤15 min · Amber: 15–60 min · Red: no load within 60 min. Activity is not
+          a measure of passenger demand.
+        </p>
+      </div>
+      <div className="dashboard-columns">
+        <section className="workspace-panel">
+          <div className="panel-heading mb-5">
+            <div>
+              <h2>Latest departures & returns</h2>
+              <p>The most recent journeys logged by our marshals</p>
+            </div>
+            <span className="status-tag">{display(loads.length)} loads</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="workspace-table">
+              <thead>
+                <tr>
+                  <th>Vehicle</th>
+                  <th>Rank</th>
+                  <th className="optional-column">Direction</th>
+                  <th>Time</th>
+                </tr>
+              </thead>
+              <tbody>
+                {loads.slice(0, 7).map((load) => (
+                  <tr key={load.id}>
+                    <td>
+                      <span className="plate-tag">{load.number_plate}</span>
+                      {load.overload && (
+                        <span className="block text-destructive text-[8px] mt-1">
+                          Overload flagged
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {ranks[load.rank_id] ?? "Unassigned"}
+                      <span className="block text-muted-foreground text-[8px] mt-1">
+                        {routes[load.route_id] ?? "Unassigned route"}
+                      </span>
+                    </td>
+                    <td className="optional-column">
+                      <span className="inline-flex gap-1 items-center text-muted-foreground">
+                        {load.direction === "outbound" ? (
+                          <ArrowUpRight size={12} />
+                        ) : (
+                          <ArrowDownLeft size={12} />
+                        )}
+                        {load.direction === "outbound" ? "To town" : "To township"}
+                      </span>
+                    </td>
+                    <td className="text-muted-foreground">{time(load.recorded_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!loads.length && (
+            <p className="workspace-empty">
+              {loaded ? "No loads recorded yet today." : "Waiting for departure records…"}
+            </p>
+          )}
+        </section>
+        <section className="workspace-panel">
+          <div className="panel-heading">
+            <div>
+              <h2>Needs your attention</h2>
+              <p>Recent operational reports, newest first</p>
+            </div>
+            <span className={`status-tag ${incidents.length ? "warning" : ""}`}>
+              {display(incidents.length)} reports
+            </span>
+          </div>
+          <div className="panel-body">
+            {incidents.slice(0, 5).map((incident) => (
+              <div
+                key={`${incident.kind}-${incident.id}`}
+                className={`incident-item ${incident.kind === "emergency" ? "emergency" : ""}`}
+              >
+                {incident.kind === "emergency" ? <Siren size={15} /> : <AlertTriangle size={15} />}
+                <div>
+                  <p>{incident.title}</p>
+                  <span>{incident.detail}</span>
+                </div>
+                <time>{time(incident.created_at)}</time>
+              </div>
+            ))}
+            {!incidents.length && (
+              <div className="workspace-empty">
+                <ShieldIcon />
+                <p className="mt-3">
+                  {loaded ? "No incidents reported today." : "Waiting for operational reports…"}
+                </p>
+                <span className="text-[9px]">
+                  {loaded
+                    ? "A quieter feed is a good thing."
+                    : "Reports will appear here as they arrive."}
+                </span>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+      <p className="workspace-footnote">
+        A view of the latest 500 loads and up to 20 reports per category today. All times SAST.
+        Refreshes every 30 seconds.{error ? " Figures may be out of date." : ""}
+      </p>
     </div>
   );
 }
 
-function Panel({
-  title,
-  icon: Icon,
-  children,
-}: {
-  title: string;
-  icon: React.ComponentType<{ className?: string }>;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="rounded-xl border border-border bg-card p-4">
-      <h2 className="font-semibold flex items-center gap-2 mb-3">
-        <Icon className="h-4 w-4 text-primary" />
-        {title}
-      </h2>
-      {children}
-    </div>
-  );
+function ShieldIcon() {
+  return <Activity size={24} strokeWidth={1.2} className="mx-auto text-primary/50" />;
 }
 
-function RankList({
+function ActivityList({
   items,
-  labels,
+  now,
+  loaded,
 }: {
-  items: [string, number][];
-  labels: Record<string, string>;
+  items: { id: string; name: string; count: number; last: string | null }[];
+  now: number;
+  loaded: boolean;
 }) {
-  if (items.length === 0) return <p className="text-sm text-muted-foreground">Nothing yet.</p>;
-  const max = Math.max(...items.map((i) => i[1]));
+  const max = Math.max(1, ...items.map((item) => item.count));
+  if (!items.length)
+    return (
+      <p className="workspace-empty">
+        {loaded ? "No locations configured yet." : "Loading your network…"}
+      </p>
+    );
   return (
-    <div className="space-y-2">
-      {items.map(([id, count]) => (
-        <div key={id}>
-          <div className="flex items-center justify-between text-sm">
-            <span>{labels[id] ?? "—"}</span>
-            <span className="text-muted-foreground">{count}</span>
+    <div className="rank-activity-list">
+      {items.map((item) => {
+        const status = movementStatus(item.last, now);
+        return (
+          <div key={item.id} className="rank-activity-row">
+            <MovementPulse status={status} small />
+            <div className="rank-activity-main">
+              <div className="rank-activity-top">
+                <span>{item.name}</span>
+                <strong>{item.count}</strong>
+              </div>
+              <div className={`activity-track movement-${status}`}>
+                <span style={{ width: `${(item.count / max) * 100}%` }} />
+              </div>
+              <p className="activity-subtext">
+                {MOVEMENT[status].label} ·{" "}
+                {item.last ? `Last load ${time(item.last)}` : "No loads today"}
+              </p>
+            </div>
           </div>
-          <div className="h-2 rounded-full bg-secondary mt-1 overflow-hidden">
-            <div className="h-full bg-primary" style={{ width: `${(count / max) * 100}%` }} />
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
-}
-
-function groupCount<T>(arr: T[], key: (t: T) => string): [string, number][] {
-  const map = new Map<string, number>();
-  for (const a of arr) map.set(key(a), (map.get(key(a)) ?? 0) + 1);
-  return [...map.entries()].sort((a, b) => b[1] - a[1]);
 }

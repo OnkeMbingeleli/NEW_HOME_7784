@@ -15,7 +15,14 @@ const MAX_FAILED_LOGINS = 5;
 const LOCKOUT_MINUTES = 15;
 const DUMMY_SALT = Buffer.from("codeta-timing-safe-dummy-salt");
 
-export type AppRole = "master_key" | "super_admin" | "management" | "marshal" | "patroller";
+export type AppRole =
+  | "master_key"
+  | "super_admin"
+  | "management"
+  | "marshal"
+  | "patroller"
+  | "route_office"
+  | "scanner";
 export type CodetaUser = {
   id: string;
   email: string;
@@ -212,6 +219,17 @@ export async function createStaffAccount(input: {
   const connection = await mysqlPool.getConnection();
   try {
     await connection.beginTransaction();
+    if (input.roles.some((role) => ["super_admin", "master_key"].includes(role))) {
+      await connection.execute(
+        "SELECT setting_key FROM codeta_app_settings WHERE setting_key = 'daily_load_cap' FOR UPDATE",
+      );
+      const [admins] = await connection.execute<RowDataPacket[]>(
+        "SELECT COUNT(DISTINCT user_id) AS count FROM codeta_user_roles WHERE role IN ('super_admin','master_key')",
+      );
+      if (Number(admins[0]?.count ?? 0) >= 2)
+        throw new Error("CODETA is limited to two full-control administrators.");
+    }
+
     await connection.execute(
       "INSERT INTO codeta_profiles (id, email, password_hash, full_name, surname, title) VALUES (?, ?, ?, ?, ?, ?)",
       [
@@ -237,4 +255,18 @@ export async function createStaffAccount(input: {
   } finally {
     connection.release();
   }
+}
+
+export async function createFieldAccount(input: {
+  email: string;
+  full_name: string;
+  surname?: string;
+  password: string;
+  role: "marshal" | "patroller" | "route_office" | "scanner";
+}) {
+  await requireAdmin();
+  return createStaffAccount({
+    ...input,
+    roles: [input.role],
+  });
 }

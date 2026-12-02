@@ -1,6 +1,10 @@
 import { randomBytes, randomUUID, scryptSync } from "node:crypto";
 import mysql from "mysql2/promise";
 
+// Local MySQL Workbench defaults: 127.0.0.1:3306, database codeta_db.
+process.env.DB_HOST ??= "127.0.0.1";
+process.env.DB_PORT ??= "3306";
+process.env.DB_DATABASE ??= "codeta_db";
 const required = [
   "DB_HOST",
   "DB_PORT",
@@ -14,8 +18,18 @@ const required = [
 ];
 const missing = required.filter((key) => !process.env[key]);
 if (missing.length) throw new Error(`Missing configuration: ${missing.join(", ")}`);
+if (process.env.DB_DATABASE !== "codeta_db")
+  throw new Error("Staff setup is restricted to codeta_db.");
 
-const roles = new Set(["master_key", "super_admin", "management", "marshal", "patroller"]);
+const roles = new Set([
+  "master_key",
+  "super_admin",
+  "management",
+  "marshal",
+  "patroller",
+  "route_office",
+  "scanner",
+]);
 const email = process.env.CODETA_USER_EMAIL.trim().toLowerCase();
 const password = process.env.CODETA_USER_PASSWORD;
 const fullName = process.env.CODETA_USER_NAME.trim();
@@ -40,15 +54,17 @@ const id = randomUUID();
 
 try {
   await connection.beginTransaction();
-  if (role === "super_admin") {
+  if (role === "super_admin" || role === "master_key") {
     await connection.execute(
       "SELECT setting_key FROM codeta_app_settings WHERE setting_key = 'daily_load_cap' FOR UPDATE",
     );
     const [rows] = await connection.execute(
-      "SELECT COUNT(DISTINCT user_id) AS count FROM codeta_user_roles WHERE role = 'super_admin'",
+      "SELECT COUNT(DISTINCT user_id) AS count FROM codeta_user_roles WHERE role IN ('super_admin','master_key')",
     );
-    if (Number(rows[0]?.count ?? 0) >= 3) {
-      throw new Error("CODETA is limited to three Super Admin accounts.");
+    if (Number(rows[0]?.count ?? 0) >= 2) {
+      throw new Error(
+        "CODETA is limited to two full-control administrators, including Master Key holders.",
+      );
     }
   }
   await connection.execute(

@@ -37,6 +37,25 @@ type Vehicle = {
   primary_route_id: string | null;
   active: boolean;
 };
+type Driver = {
+  id: string;
+  branch_id: string;
+  driver_code: string;
+  full_name: string;
+  phone: string | null;
+  active: boolean;
+  id_archived_at: string | null;
+  created_at: string;
+};
+type DriverShift = {
+  id: string;
+  branch_id: string;
+  driver_id: string;
+  vehicle_id: string;
+  marshal_id: string;
+  started_at: string;
+  ended_at: string | null;
+};
 type Owner = {
   id: string;
   branch_id: string;
@@ -50,6 +69,7 @@ type Owner = {
 };
 type Load = {
   id: string;
+  driver_shift_id: string | null;
   number_plate: string;
   rank_id: string;
   route_id: string;
@@ -95,9 +115,17 @@ type TableRows = {
   ranks: Rank;
   profiles: Profile;
   user_roles: { user_id: string; role: string };
-  marshal_assignments: { id: string; user_id: string; route_id: string; rank_id: string | null };
+  marshal_assignments: {
+    id: string;
+    user_id: string;
+    branch_id: string;
+    route_id: string;
+    rank_id: string | null;
+  };
   owners: Owner;
   vehicles: Vehicle;
+  drivers: Driver;
+  driver_shifts: DriverShift;
   loads: Load;
   patrol_reports: PatrolReport;
   route_alerts: RouteAlert;
@@ -360,7 +388,13 @@ function storageBucket(
 
 function createRpcClient(
   invoke: (
-    name: "get_vehicle_for_operations" | "register_owner",
+    name:
+      | "get_vehicle_for_operations"
+      | "register_owner"
+      | "create_driver"
+      | "set_driver_active"
+      | "start_driver_shift"
+      | "end_driver_shift",
     args: Record<string, unknown>,
   ) => Promise<{ data: unknown }>,
 ) {
@@ -372,13 +406,27 @@ function createRpcClient(
     name: "register_owner",
     args?: Record<string, unknown>,
   ): Promise<{ data: string | null; error: QueryError | null }>;
+  function rpc(
+    name: "create_driver" | "start_driver_shift" | "end_driver_shift",
+    args?: Record<string, unknown>,
+  ): Promise<{ data: string | null; error: QueryError | null }>;
+  function rpc(
+    name: "set_driver_active",
+    args?: Record<string, unknown>,
+  ): Promise<{ data: boolean | null; error: QueryError | null }>;
   async function rpc(
-    name: "get_vehicle_for_operations" | "register_owner",
+    name:
+      | "get_vehicle_for_operations"
+      | "register_owner"
+      | "create_driver"
+      | "set_driver_active"
+      | "start_driver_shift"
+      | "end_driver_shift",
     args: Record<string, unknown> = {},
-  ): Promise<{ data: Vehicle[] | string | null; error: QueryError | null }> {
+  ): Promise<{ data: Vehicle[] | string | boolean | null; error: QueryError | null }> {
     try {
       const result = await invoke(name, args);
-      return { data: result.data as Vehicle[] | string, error: null };
+      return { data: result.data as Vehicle[] | string | boolean, error: null };
     } catch (reason) {
       return {
         data: null,

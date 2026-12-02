@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useCodetaDb } from "@/lib/mysql.adapter";
+import { OwnerMovementReport } from "@/components/OwnerMovementReport";
 
 export const Route = createFileRoute("/admin/reports")({
   component: MonthlyOwnerReport,
@@ -36,7 +37,9 @@ function monthBounds(month: string) {
 }
 
 function csvCell(value: string | number) {
-  return `"${String(value).replaceAll('"', '""')}"`;
+  return `"${String(value)
+    .replace(/^\s*[=+@-]/, "'$&")
+    .replaceAll('"', '""')}"`;
 }
 
 function MonthlyOwnerReport() {
@@ -151,6 +154,7 @@ function MonthlyOwnerReport() {
 
   return (
     <div className="space-y-5">
+      <OwnerMovementReport />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">

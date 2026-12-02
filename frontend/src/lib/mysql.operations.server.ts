@@ -4,8 +4,9 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { z } from "zod";
-import { currentUser, requireAdmin, requireStaff, requireUser } from "@/lib/auth.server";
+import { currentUser, requireAdmin, requireUser } from "@/lib/auth.server";
 import { mysqlPool } from "@/lib/mysql.server";
+import { startOfSastDay } from "@/lib/time";
 
 const TABLES = [
   "branches",
@@ -16,6 +17,8 @@ const TABLES = [
   "marshal_assignments",
   "owners",
   "vehicles",
+  "drivers",
+  "driver_shifts",
   "loads",
   "patrol_reports",
   "route_alerts",
@@ -86,6 +89,8 @@ const SQL_TABLE: Record<TableName, string> = {
   marshal_assignments: "codeta_marshal_assignments",
   owners: "codeta_owners",
   vehicles: "codeta_vehicles",
+  drivers: "codeta_drivers",
+  driver_shifts: "codeta_driver_shifts",
   loads: "codeta_loads",
   patrol_reports: "codeta_patrol_reports",
   route_alerts: "codeta_route_alerts",
@@ -94,6 +99,7 @@ const SQL_TABLE: Record<TableName, string> = {
   assistance_requests: "codeta_assistance_requests",
   app_settings: "codeta_app_settings",
 };
+let lastDriverArchiveCheck = 0;
 
 const COLUMN_MAP: Partial<Record<TableName, Record<string, string>>> = {
   app_settings: { key: "setting_key", value: "setting_value" },
@@ -121,6 +127,9 @@ function sqlColumns(table: TableName, columns: string) {
     if (table === "profiles") {
       return "`id`, `email`, `full_name`, `surname`, `title`, `status`, `created_at`, `updated_at`";
     }
+    if (table === "drivers") {
+      return "`id`, `branch_id`, `driver_code`, `full_name`, `phone`, `active`, `id_archived_at`, `created_at`, `updated_at`";
+    }
     return "*";
   }
   return columns
@@ -131,12 +140,66 @@ function sqlColumns(table: TableName, columns: string) {
       if (table === "profiles" && trimmed === "password_hash") {
         throw new Error("Password hashes are not available through the data API.");
       }
+      if (table === "drivers" && trimmed === "id_number") {
+        throw new Error("Driver identity numbers are only used to verify a scanned driver card.");
+      }
       const mapped = sqlColumn(table, trimmed);
       return table === "app_settings" && (trimmed === "key" || trimmed === "value")
         ? `${mapped} AS \`${trimmed}\``
         : mapped;
     })
     .join(", ");
+}
+
+async function archiveInactiveDrivers() {
+  const connection = await mysqlPool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [drivers] = await connection.execute<RowDataPacket[]>(
+      `SELECT d.id,d.branch_id,d.driver_code,d.id_number
+         FROM codeta_drivers d
+        WHERE d.active = TRUE AND d.id_number IS NOT NULL AND d.id_archived_at IS NULL
+          AND GREATEST(
+            d.created_at,
+            COALESCE((SELECT MAX(s.started_at) FROM codeta_driver_shifts s WHERE s.driver_id=d.id), d.created_at),
+            COALESCE((SELECT MAX(l.recorded_at) FROM codeta_loads l JOIN codeta_driver_shifts s ON s.id=l.driver_shift_id WHERE s.driver_id=d.id), d.created_at)
+          ) < UTC_TIMESTAMP() - INTERVAL 60 DAY
+          AND NOT EXISTS (
+            SELECT 1 FROM codeta_driver_shifts open_shift
+             WHERE open_shift.driver_id=d.id AND open_shift.ended_at IS NULL
+          )
+        FOR UPDATE`,
+    );
+    for (const driver of drivers) {
+      await connection.execute(
+        `INSERT INTO codeta_driver_id_archive (driver_id,branch_id,driver_code,id_number,reason)
+         VALUES (?,?,?,?, 'inactive_60_days')`,
+        [driver.id, driver.branch_id, driver.driver_code, driver.id_number],
+      );
+      await connection.execute(
+        "UPDATE codeta_drivers SET active=FALSE,id_number=NULL,id_archived_at=UTC_TIMESTAMP() WHERE id=?",
+        [driver.id],
+      );
+      await connection.execute(
+        `INSERT INTO codeta_audit_log (action,entity_type,entity_id,details)
+         VALUES ('driver_id_archived','driver',?,JSON_OBJECT('reason','inactive_60_days'))`,
+        [driver.id],
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+async function archiveInactiveDriversIfDue() {
+  const now = Date.now();
+  if (now - lastDriverArchiveCheck < 60 * 60 * 1000) return;
+  await archiveInactiveDrivers();
+  lastDriverArchiveCheck = now;
 }
 
 function buildWhere(filters: Filter[], table?: TableName) {
@@ -165,8 +228,11 @@ function buildWhere(filters: Filter[], table?: TableName) {
 
 function identityFilter(table: TableName, user: User | null, filters: Filter[]) {
   if (!user) return filters;
-  if (!user) return filters;
+  if (["branches", "routes", "ranks", "app_settings"].includes(table)) return filters;
   if (isStaff(user)) return filters;
+  if (["drivers", "driver_shifts"].includes(table) && user.roles.includes("marshal")) {
+    return filters;
+  }
   const selfField: Partial<Record<TableName, string>> = {
     profiles: "id",
     user_roles: "user_id",
@@ -207,11 +273,25 @@ async function authorize(
     ) {
       if (!isStaff(user)) return;
     }
-    if (table === "app_settings" && !isStaff(user) && !user.roles.includes("marshal")) {
+    if (["drivers", "driver_shifts"].includes(table)) {
+      if (!user.roles.includes("marshal") && !isStaff(user)) {
+        throw new Error("Marshal access is required.");
+      }
+      return;
+    }
+    if (
+      table === "app_settings" &&
+      !isStaff(user) &&
+      !user.roles.some((role) => ["marshal", "patroller"].includes(role))
+    ) {
       throw new Error("This data is available only to staff.");
     }
     if (["owners", "vehicles"].includes(table) || table === "app_settings") {
-      if (!isStaff(user) && !user.roles.includes("marshal")) {
+      if (
+        !isStaff(user) &&
+        !user.roles.includes("marshal") &&
+        !(table === "app_settings" && user.roles.includes("patroller"))
+      ) {
         throw new Error("This data is available only to CODETA staff.");
       }
     }
@@ -360,13 +440,27 @@ function toJsonValue(value: unknown): JsonValue {
 
 function toPlainRow(row: RowDataPacket): JsonRecord {
   const output: JsonRecord = {};
-  for (const [key, value] of Object.entries(row)) output[key] = toJsonValue(value);
+  for (const [key, value] of Object.entries(row)) {
+    output[key] =
+      ["active", "overload", "pass_fail"].includes(key) && (value === 0 || value === 1)
+        ? Boolean(value)
+        : toJsonValue(value);
+  }
   return output;
 }
 
 async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryResponse> {
   const user = await currentUser();
   await authorize(user, input.op, input.table, "rows" in input ? input.rows : undefined);
+  if (user) await archiveInactiveDriversIfDue();
+  if (
+    input.op === "select" &&
+    input.table === "drivers" &&
+    (input.filters.some((filter) => filter.field === "id_number") ||
+      input.order?.field === "id_number")
+  ) {
+    throw new Error("Driver identity numbers are only used to verify a scanned driver card.");
+  }
   const table = SQL_TABLE[input.table];
   if (input.op === "select") {
     const filters = identityFilter(input.table, user, input.filters);
@@ -397,47 +491,176 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
     const connection = await mysqlPool.getConnection();
     try {
       await connection.beginTransaction();
-      if (input.table === "user_roles" && input.rows.some((row) => row.role === "super_admin")) {
+      if (
+        input.table === "user_roles" &&
+        input.rows.some((row) => ["super_admin", "master_key"].includes(String(row.role)))
+      ) {
         await connection.execute(
           "SELECT setting_key FROM codeta_app_settings WHERE setting_key = 'daily_load_cap' FOR UPDATE",
         );
-        for (const row of input.rows.filter((candidate) => candidate.role === "super_admin")) {
-          const userId = String(row.user_id ?? "");
-          const [existing] = await connection.execute<RowDataPacket[]>(
-            "SELECT COUNT(*) AS count FROM codeta_user_roles WHERE user_id = ? AND role = 'super_admin'",
-            [userId],
-          );
-          if (Number(existing[0]?.count ?? 0) > 0) continue;
-          const [admins] = await connection.execute<RowDataPacket[]>(
-            "SELECT COUNT(DISTINCT user_id) AS count FROM codeta_user_roles WHERE role = 'super_admin'",
-          );
-          if (Number(admins[0]?.count ?? 0) >= 3) {
-            throw new Error("CODETA is limited to three Super Admin accounts.");
-          }
-        }
       }
       const inserted: JsonRecord[] = [];
       for (const source of input.rows) {
         const row = prepareRow(input.table, source, user);
+        let queueEntryId: string | null = null;
+        if (
+          input.table === "user_roles" &&
+          ["super_admin", "master_key"].includes(String(row.role))
+        ) {
+          const [existing] = await connection.execute<RowDataPacket[]>(
+            "SELECT COUNT(*) AS count FROM codeta_user_roles WHERE user_id = ? AND role IN ('super_admin','master_key')",
+            [String(row.user_id)],
+          );
+          const [admins] = await connection.execute<RowDataPacket[]>(
+            "SELECT COUNT(DISTINCT user_id) AS count FROM codeta_user_roles WHERE role IN ('super_admin','master_key')",
+          );
+          if (!Number(existing[0]?.count) && Number(admins[0]?.count) >= 2) {
+            throw new Error(
+              "CODETA is limited to two full-control administrators, including Master Key holders.",
+            );
+          }
+        }
+        if (input.table === "patrol_reports" && row.report_type === "roadworthy") {
+          const [settings] = await connection.execute<RowDataPacket[]>(
+            "SELECT setting_value FROM codeta_app_settings WHERE setting_key = 'inspection_form_enabled'",
+          );
+          if (String(settings[0]?.setting_value) !== "true")
+            throw new Error("Vehicle inspection forms are disabled.");
+        }
+        if (input.table === "patrol_reports" && row.evidence_paths) {
+          const paths: unknown =
+            typeof row.evidence_paths === "string"
+              ? JSON.parse(row.evidence_paths)
+              : row.evidence_paths;
+          z.array(
+            z
+              .string()
+              .min(1)
+              .max(500)
+              .refine((path) => path.startsWith(`${user?.id}/`) && !path.includes("..")),
+          )
+            .max(3)
+            .parse(paths);
+        }
         if (input.table === "loads") {
+          z.object({
+            number_plate: z
+              .string()
+              .trim()
+              .regex(/^[a-z0-9 -]{3,24}$/i),
+            branch_id: z.string().uuid(),
+            rank_id: z.string().uuid(),
+            route_id: z.string().uuid(),
+            direction: z.enum(["outbound", "inbound"]),
+            marshal_id: z.literal(user!.id),
+            vehicle_id: z.string().uuid(),
+            driver_shift_id: z.string().uuid(),
+            seats_loaded: z.number().int().min(1).max(100),
+            overload: z.boolean(),
+            comment: z.string().max(2000).nullable().optional(),
+          })
+            .strict()
+            .parse(row);
+          const [assignment] = await connection.execute<RowDataPacket[]>(
+            `SELECT a.id FROM codeta_marshal_assignments a
+             JOIN codeta_ranks k ON k.id = ? AND k.branch_id = a.branch_id
+             JOIN codeta_routes r ON r.id = a.route_id AND r.branch_id = a.branch_id
+             WHERE a.user_id = ? AND a.route_id = ? AND a.branch_id = ?
+               AND (a.rank_id IS NULL OR a.rank_id = ?) LIMIT 1`,
+            [
+              String(row.rank_id),
+              user!.id,
+              String(row.route_id),
+              String(row.branch_id),
+              String(row.rank_id),
+            ],
+          );
+          if (!assignment.length)
+            throw new Error(
+              "You are not assigned to this route and pickup rank. Ask management to confirm your assignment.",
+            );
           const plate = String(row.number_plate ?? "")
             .trim()
             .toUpperCase();
           row.number_plate = plate;
+          const vehicleId = z.string().uuid().parse(row.vehicle_id);
+          const branchId = z.string().uuid().parse(row.branch_id);
+          const [vehicles] = await connection.execute<RowDataPacket[]>(
+            `SELECT v.id,v.branch_id,v.primary_route_id,v.active,o.status AS owner_status
+               FROM codeta_vehicles v
+               JOIN codeta_owners o ON o.id = v.owner_id
+              WHERE v.number_plate = ?
+              FOR UPDATE`,
+            [plate],
+          );
+          const vehicle = vehicles[0];
+          if (!vehicle || !vehicle.active || vehicle.owner_status !== "approved") {
+            throw new Error("Register and approve this vehicle and owner before recording a load.");
+          }
+          if (vehicle.branch_id !== branchId) {
+            throw new Error("This vehicle does not belong to the selected branch.");
+          }
+          if (vehicle.primary_route_id !== row.route_id) {
+            throw new Error("This vehicle is not assigned to the selected route.");
+          }
+          if (vehicle.id !== vehicleId) {
+            throw new Error("The number plate does not match the selected shift vehicle.");
+          }
+          row.vehicle_id = vehicle.id;
+          const shiftId = z.string().uuid().parse(row.driver_shift_id);
+          const [shiftRows] = await connection.execute<RowDataPacket[]>(
+            `SELECT s.id
+               FROM codeta_driver_shifts s
+               JOIN codeta_drivers d ON d.id = s.driver_id
+               JOIN codeta_vehicles v ON v.id = s.vehicle_id
+              WHERE s.id = ? AND s.branch_id = ? AND s.vehicle_id = ?
+                AND s.ended_at IS NULL AND d.active = TRUE AND v.active = TRUE
+                AND v.number_plate = ?
+              FOR UPDATE`,
+            [shiftId, branchId, vehicleId, plate],
+          );
+          if (!shiftRows.length) {
+            throw new Error("An active driver shift for this registered vehicle is required.");
+          }
+          const [nextQueueRows] = await connection.execute<RowDataPacket[]>(
+            `SELECT id,vehicle_id,number_plate
+               FROM codeta_dispatch_queue
+              WHERE branch_id=? AND route_id=? AND rank_id=?
+                AND operating_date=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+02:00'))
+                AND status='waiting'
+              ORDER BY queue_number ASC LIMIT 1 FOR UPDATE`,
+            [branchId, String(row.route_id), String(row.rank_id)],
+          );
+          const nextQueueEntry = nextQueueRows[0];
+          if (!nextQueueEntry) {
+            throw new Error("Register this vehicle in the pickup queue before recording its load.");
+          }
+          if (nextQueueEntry.vehicle_id !== vehicleId) {
+            throw new Error(
+              `Queue order must be followed. ${String(nextQueueEntry.number_plate)} is next to load.`,
+            );
+          }
+          queueEntryId = String(nextQueueEntry.id);
           const [settings] = await connection.execute<RowDataPacket[]>(
             "SELECT setting_value FROM codeta_app_settings WHERE setting_key = 'daily_load_cap'",
           );
           const capValue = settings[0]?.setting_value;
           const cap = Number(typeof capValue === "string" ? JSON.parse(capValue) : (capValue ?? 8));
+          if (!Number.isInteger(cap) || cap < 1 || cap > 100)
+            throw new Error(
+              "The daily load cap is not configured correctly. Ask head office to save Operations settings.",
+            );
+          const dayStart = startOfSastDay();
+          const sqlUtc = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
           await connection.execute(
             `INSERT INTO codeta_load_daily_counters (number_plate, load_date, load_count)
              SELECT ?, DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+02:00')), COUNT(*)
                FROM codeta_loads
               WHERE number_plate = ?
-                AND recorded_at >= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+02:00'))
-                AND recorded_at < DATE_ADD(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+02:00')), INTERVAL 1 DAY)
+                AND recorded_at >= ?
+                AND recorded_at < ?
              ON DUPLICATE KEY UPDATE load_count = load_count`,
-            [plate, plate],
+            [plate, plate, sqlUtc(dayStart), sqlUtc(new Date(dayStart.getTime() + 86400000))],
           );
           const [counterRows] = await connection.execute<RowDataPacket[]>(
             `SELECT load_count FROM codeta_load_daily_counters
@@ -465,6 +688,20 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
            VALUES (${names.map(() => "?").join(", ")})`,
           names.map((name) => sqlValue(values[name])),
         );
+        if (queueEntryId) {
+          await connection.execute("UPDATE codeta_dispatch_queue SET status='loaded' WHERE id=?", [
+            queueEntryId,
+          ]);
+          await connection.execute(
+            `UPDATE codeta_dispatch_queue
+                SET overtaken_count=overtaken_count+1,
+                    status=IF(overtaken_count+1>=3,'removed','away')
+              WHERE branch_id=? AND route_id=? AND rank_id=?
+                AND operating_date=DATE(CONVERT_TZ(UTC_TIMESTAMP(),'+00:00','+02:00'))
+                AND status='away' AND id<>?`,
+            [String(row.branch_id), String(row.route_id), String(row.rank_id), queueEntryId],
+          );
+        }
         if (input.returning && values.id) {
           const returnedIds = [values.id];
           const [resultRows] = await connection.query<RowDataPacket[]>(
@@ -474,6 +711,10 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
           inserted.push(...resultRows.map(toPlainRow));
         }
       }
+      await connection.execute(
+        "INSERT INTO codeta_audit_log (actor_id,action,entity_type,details) VALUES (?,?,?,?)",
+        [user!.id, "record.insert", input.table, JSON.stringify({ count: input.rows.length })],
+      );
       await connection.commit();
       return { data: input.returning ? inserted : null, count: input.rows.length };
     } catch (error) {
@@ -491,9 +732,14 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
     const where = buildWhere(whereFilters, input.table);
     const names = Object.keys(values);
     if (!names.length) throw new Error("No values to update.");
+    const approveOwner = input.table === "owners" && values.status === "approved";
     const [result] = await mysqlPool.execute<ResultSetHeader>(
-      `UPDATE \`${table}\` SET ${names.map((name) => `${sqlColumn(input.table, name)} = ?`).join(", ")} ${where.sql}`,
-      [...names.map((name) => sqlValue(values[name])), ...where.params],
+      `UPDATE \`${table}\` SET ${names.map((name) => `${sqlColumn(input.table, name)} = ?`).join(", ")}${approveOwner ? ", owner_code = COALESCE(owner_code, ?)" : ""} ${where.sql}`,
+      [
+        ...names.map((name) => sqlValue(values[name])),
+        ...(approveOwner ? [`KWT-${randomBytes(6).toString("hex").toUpperCase()}`] : []),
+        ...where.params,
+      ],
     );
     return { data: null, count: result.affectedRows };
   }
@@ -551,16 +797,239 @@ export const rpcCodeta = createServerFn({ method: "POST" })
   .validator((input: unknown) =>
     z
       .object({
-        name: z.enum(["register_owner", "get_vehicle_for_operations"]),
+        name: z.enum([
+          "register_owner",
+          "get_vehicle_for_operations",
+          "create_driver",
+          "set_driver_active",
+          "start_driver_shift",
+          "end_driver_shift",
+        ]),
         args: z.record(z.string(), z.unknown()).default({}),
       })
       .parse(input),
   )
   .handler(async ({ data }) => {
+    if (data.name === "create_driver") {
+      const actor = await requireAdmin();
+      const driver = z
+        .object({
+          branch_id: z.string().uuid(),
+          driver_code: z.string().trim().min(1).max(32),
+          full_name: z.string().trim().min(1).max(160),
+          id_number: z
+            .string()
+            .trim()
+            .regex(/^[a-z0-9-]{4,50}$/i),
+          phone: z.string().trim().max(50).nullable().optional(),
+        })
+        .parse(data.args);
+      const id = randomUUID();
+      await mysqlPool.execute(
+        `INSERT INTO codeta_drivers (id, branch_id, driver_code, full_name, id_number, phone, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          driver.branch_id,
+          driver.driver_code.toUpperCase(),
+          driver.full_name,
+          driver.id_number.toUpperCase(),
+          driver.phone || null,
+          actor.id,
+        ],
+      );
+      return { data: id, error: null };
+    }
+
+    if (data.name === "set_driver_active") {
+      const actor = await requireAdmin();
+      const input = z
+        .object({
+          driver_id: z.string().uuid(),
+          active: z.boolean(),
+          id_number: z
+            .string()
+            .trim()
+            .regex(/^[a-z0-9-]{4,50}$/i)
+            .optional(),
+        })
+        .parse(data.args);
+      const connection = await mysqlPool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const [drivers] = await connection.execute<RowDataPacket[]>(
+          "SELECT id,id_number,id_archived_at FROM codeta_drivers WHERE id = ? FOR UPDATE",
+          [input.driver_id],
+        );
+        if (!drivers.length) throw new Error("Driver not found.");
+        const idNumber = input.id_number?.toUpperCase() ?? drivers[0].id_number;
+        if (input.active && !idNumber) {
+          throw new Error("Enter the driver's card/ID number before reactivating them.");
+        }
+        if (!input.active) {
+          const [shifts] = await connection.execute<RowDataPacket[]>(
+            "SELECT id FROM codeta_driver_shifts WHERE driver_id = ? AND ended_at IS NULL LIMIT 1",
+            [input.driver_id],
+          );
+          if (shifts.length)
+            throw new Error("End the driver's active shift before deactivating them.");
+        }
+        await connection.execute(
+          `UPDATE codeta_drivers
+              SET active = ?, id_number = ?, id_archived_at = ?
+            WHERE id = ?`,
+          [
+            input.active,
+            input.active ? idNumber : drivers[0].id_number,
+            input.active ? null : drivers[0].id_archived_at,
+            input.driver_id,
+          ],
+        );
+        await connection.execute(
+          `INSERT INTO codeta_audit_log (actor_id, action, entity_type, entity_id, details)
+           VALUES (?, ?, 'driver', ?, ?)`,
+          [
+            actor.id,
+            input.active ? "driver_activated" : "driver_deactivated",
+            input.driver_id,
+            JSON.stringify({ active: input.active }),
+          ],
+        );
+        await connection.commit();
+        return { data: true, error: null };
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
+    }
+
+    if (data.name === "start_driver_shift") {
+      const actor = await requireUser();
+      if (!actor.roles.includes("marshal") && !isStaff(actor)) {
+        throw new Error("Marshal access is required.");
+      }
+      const input = z
+        .object({
+          driver_id: z.string().uuid(),
+          vehicle_id: z.string().uuid(),
+          driver_card_number: z
+            .string()
+            .trim()
+            .regex(/^[a-z0-9-]{4,50}$/i),
+          vehicle_sticker_token: z.string().uuid(),
+        })
+        .parse(data.args);
+      const connection = await mysqlPool.getConnection();
+      const shiftId = randomUUID();
+      try {
+        await connection.beginTransaction();
+        const [drivers] = await connection.execute<RowDataPacket[]>(
+          "SELECT id, branch_id, active, id_number FROM codeta_drivers WHERE id = ? FOR UPDATE",
+          [input.driver_id],
+        );
+        const driver = drivers[0];
+        if (!driver || !driver.active) throw new Error("Choose an active registered driver.");
+        if (
+          !driver.id_number ||
+          driver.id_number.toUpperCase() !== input.driver_card_number.toUpperCase()
+        ) {
+          throw new Error("The scanned driver card does not match an active registered driver.");
+        }
+        const [vehicles] = await connection.execute<RowDataPacket[]>(
+          `SELECT v.id, v.branch_id, v.active, v.qr_token, o.status AS owner_status
+             FROM codeta_vehicles v
+             JOIN codeta_owners o ON o.id = v.owner_id
+            WHERE v.id = ?
+            FOR UPDATE`,
+          [input.vehicle_id],
+        );
+        const vehicle = vehicles[0];
+        if (!vehicle || !vehicle.active) throw new Error("Choose an active registered vehicle.");
+        if (vehicle.qr_token !== input.vehicle_sticker_token) {
+          throw new Error("Scan the registered vehicle sticker before starting this shift.");
+        }
+        if (vehicle.owner_status !== "approved") {
+          throw new Error("The vehicle's owner must be approved before starting a shift.");
+        }
+        if (driver.branch_id !== vehicle.branch_id) {
+          throw new Error("The driver and vehicle must belong to the same branch.");
+        }
+        if (!isStaff(actor)) {
+          const [assignments] = await connection.execute<RowDataPacket[]>(
+            `SELECT id FROM codeta_marshal_assignments
+              WHERE user_id = ? AND branch_id = ? LIMIT 1`,
+            [actor.id, driver.branch_id],
+          );
+          if (!assignments.length) throw new Error("You are not assigned to this branch.");
+        }
+        const [openShifts] = await connection.execute<RowDataPacket[]>(
+          `SELECT id FROM codeta_driver_shifts
+            WHERE ended_at IS NULL AND (driver_id = ? OR vehicle_id = ?)
+            LIMIT 1`,
+          [input.driver_id, input.vehicle_id],
+        );
+        if (openShifts.length) {
+          throw new Error("This driver or vehicle already has an active shift.");
+        }
+        await connection.execute(
+          `INSERT INTO codeta_driver_shifts
+            (id, branch_id, driver_id, vehicle_id, marshal_id)
+           VALUES (?, ?, ?, ?, ?)`,
+          [shiftId, driver.branch_id, input.driver_id, input.vehicle_id, actor.id],
+        );
+        await connection.commit();
+        return { data: shiftId, error: null };
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
+    }
+
+    if (data.name === "end_driver_shift") {
+      const actor = await requireUser();
+      if (!actor.roles.includes("marshal") && !isStaff(actor)) {
+        throw new Error("Marshal access is required.");
+      }
+      const shiftId = z.string().uuid().parse(data.args.shift_id);
+      const connection = await mysqlPool.getConnection();
+      try {
+        await connection.beginTransaction();
+        const [shifts] = await connection.execute<RowDataPacket[]>(
+          "SELECT id, branch_id FROM codeta_driver_shifts WHERE id = ? AND ended_at IS NULL FOR UPDATE",
+          [shiftId],
+        );
+        const shift = shifts[0];
+        if (!shift) throw new Error("This shift is already closed or no longer exists.");
+        if (!isStaff(actor)) {
+          const [assignments] = await connection.execute<RowDataPacket[]>(
+            `SELECT id FROM codeta_marshal_assignments
+              WHERE user_id = ? AND branch_id = ? LIMIT 1`,
+            [actor.id, shift.branch_id],
+          );
+          if (!assignments.length) throw new Error("You are not assigned to this branch.");
+        }
+        await connection.execute(
+          "UPDATE codeta_driver_shifts SET ended_at = UTC_TIMESTAMP(), ended_by = ? WHERE id = ?",
+          [actor.id, shiftId],
+        );
+        await connection.commit();
+        return { data: shiftId, error: null };
+      } catch (error) {
+        await connection.rollback();
+        throw error;
+      } finally {
+        connection.release();
+      }
+    }
+
     if (data.name === "get_vehicle_for_operations") {
       const user = await requireUser();
-      if (!user.roles.includes("marshal") && !isStaff(user))
-        throw new Error("Marshal access is required.");
+      if (!user.roles.some((role) => ["marshal", "patroller"].includes(role)) && !isStaff(user))
+        throw new Error("Marshal or patroller access is required.");
       const plate = z.string().min(3).max(24).parse(data.args.p_number_plate).trim().toUpperCase();
       const [rows] = await mysqlPool.execute<RowDataPacket[]>(
         `SELECT id, number_plate, primary_route_id, seats, active

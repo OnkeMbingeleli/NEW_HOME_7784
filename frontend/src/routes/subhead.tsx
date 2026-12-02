@@ -1,28 +1,16 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { memo, useEffect, useMemo, useState } from "react";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import {
-  listOfficesPublic,
-  subheadLogin,
-  subheadHeartbeat,
-  subheadLogout,
-  getSubheadMapData,
-} from "@/lib/subhead.functions";
+import { subheadHeartbeat, subheadLogout, getSubheadMapData } from "@/lib/subhead.functions";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { toast } from "sonner";
-import { LogOut, MapPin } from "lucide-react";
-import { MapContainer, TileLayer, CircleMarker, Popup } from "react-leaflet";
-import "leaflet/dist/leaflet.css";
+import { ArrowUpRight, LogOut, MapPin, RefreshCw, Truck } from "lucide-react";
 import { useCodetaDb } from "@/lib/mysql.adapter";
+import { CodetaBrand } from "@/components/CodetaBrand";
+import { MovementLegend, MovementPulse } from "@/components/MovementVisuals";
+import { MOVEMENT, movementStatus } from "@/lib/movement";
+
+const RouteOfficeMap = lazy(() => import("@/components/RouteOfficeMap"));
 
 const STORAGE_KEY = "codeta.subhead.session";
 
@@ -96,14 +84,7 @@ function SubheadPage() {
   }
 
   if (!stored) {
-    return (
-      <SubheadLogin
-        onLoggedIn={(s) => {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
-          setStored(s);
-        }}
-      />
-    );
+    return <Navigate to="/login" />;
   }
 
   return (
@@ -114,101 +95,6 @@ function SubheadPage() {
         setStored(null);
       }}
     />
-  );
-}
-
-function SubheadLogin({ onLoggedIn }: { onLoggedIn: (s: Stored) => void }) {
-  const [offices, setOffices] = useState<Array<{ id: string; name: string; town: string | null }>>(
-    [],
-  );
-  const [officeId, setOfficeId] = useState("");
-  const [code, setCode] = useState("");
-  const [busy, setBusy] = useState(false);
-  const list = useServerFn(listOfficesPublic);
-  const login = useServerFn(subheadLogin);
-
-  const [loadError, setLoadError] = useState<string | null>(null);
-  useEffect(() => {
-    list()
-      .then((r) => setOffices(r.offices))
-      .catch((error: unknown) => {
-        setLoadError(error instanceof Error ? error.message : "Could not load offices.");
-      });
-  }, [list]);
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!officeId || !code) return;
-    setBusy(true);
-    try {
-      const r = await login({
-        data: { office_id: officeId, code, user_agent: navigator.userAgent.slice(0, 250) },
-      });
-      if (!r.ok) {
-        toast.error(r.reason);
-        return;
-      }
-      onLoggedIn({ device_token: r.device_token, office_id: r.office_id });
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Sign-in failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="min-h-screen grid place-items-center p-4 bg-background text-foreground">
-      <form
-        onSubmit={submit}
-        className="w-full max-w-sm p-6 rounded-xl border border-border bg-card space-y-4"
-      >
-        <div className="text-center">
-          <div className="mx-auto h-10 w-10 rounded-full bg-primary text-primary-foreground grid place-items-center font-bold">
-            C
-          </div>
-          <h1 className="mt-3 text-xl font-bold">Subhead Office Login</h1>
-          <p className="text-sm text-muted-foreground">View-only live map for your route.</p>
-        </div>
-        {loadError && (
-          <p role="alert" className="text-sm text-destructive">
-            {loadError}
-          </p>
-        )}
-        <div className="space-y-2">
-          <Label>Subhead office</Label>
-          <Select value={officeId} onValueChange={setOfficeId}>
-            <SelectTrigger>
-              <SelectValue placeholder="Choose your office" />
-            </SelectTrigger>
-            <SelectContent>
-              {offices.map((o) => (
-                <SelectItem key={o.id} value={o.id}>
-                  {o.name}
-                  {o.town ? ` · ${o.town}` : ""}
-                </SelectItem>
-              ))}
-              {offices.length === 0 && (
-                <div className="px-3 py-2 text-sm text-muted-foreground">No offices yet</div>
-              )}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="space-y-2">
-          <Label>Access code</Label>
-          <Input
-            type="password"
-            minLength={8}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
-            placeholder="At least 8 characters"
-          />
-        </div>
-        <Button type="submit" className="w-full" disabled={busy || !officeId || !code}>
-          {busy ? "Signing in…" : "Sign in"}
-        </Button>
-        <p className="text-xs text-muted-foreground text-center">Max 2 devices per office.</p>
-      </form>
-    </div>
   );
 }
 
@@ -225,16 +111,6 @@ type OfficeRow = {
   last_plate: string | null;
   overloads: number;
 };
-
-function statusOf(lastAt: string | null, now: number): "green" | "orange" | "red" {
-  if (!lastAt) return "red";
-  const ageMin = (now - new Date(lastAt).getTime()) / 60000;
-  if (ageMin <= 15) return "green";
-  if (ageMin <= 60) return "orange";
-  return "red";
-}
-
-const COLOR = { green: "#16a34a", orange: "#f59e0b", red: "#dc2626" } as const;
 
 function ClockDisplay() {
   const [now, setNow] = useState(() => new Date());
@@ -254,58 +130,12 @@ function ClockDisplay() {
   );
 }
 
-const OfficeMarkers = memo(function OfficeMarkers({
-  offices,
-  activeOfficeId,
-  now,
-}: {
-  offices: OfficeRow[];
-  activeOfficeId: string | undefined;
-  now: number;
-}) {
-  return (
-    <>
-      {offices.map((office) => {
-        const status = statusOf(office.last_at, now);
-        const active = office.id === activeOfficeId;
-        return (
-          <CircleMarker
-            key={office.id}
-            center={[office.lat, office.lng]}
-            radius={active ? 14 : 10}
-            pathOptions={{
-              color: COLOR[status],
-              fillColor: COLOR[status],
-              fillOpacity: 0.8,
-              weight: active ? 3 : 2,
-            }}
-          >
-            <Popup>
-              <div className="text-sm">
-                <div className="font-semibold">{office.name}</div>
-                {office.town && <div className="text-xs text-muted-foreground">{office.town}</div>}
-                <div className="mt-1">
-                  Today: <b>{office.today_count}</b> loads
-                </div>
-                <div>Overloads: {office.overloads}</div>
-                <div>
-                  Last: {office.last_at ? new Date(office.last_at).toLocaleTimeString() : "—"}
-                </div>
-                {office.last_plate && <div>Plate: {office.last_plate}</div>}
-              </div>
-            </Popup>
-          </CircleMarker>
-        );
-      })}
-    </>
-  );
-});
-
 function SubheadDashboard({ stored, onLogout }: { stored: Stored; onLogout: () => void }) {
   const codetaDb = useCodetaDb();
   const [data, setData] = useState<{ offices: OfficeRow[]; my_office_id: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [statusTime, setStatusTime] = useState(() => Date.now());
+  const [focusedOfficeId, setFocusedOfficeId] = useState<string | null>(null);
   const fetchMap = useServerFn(getSubheadMapData);
   const heartbeat = useServerFn(subheadHeartbeat);
   const logout = useServerFn(subheadLogout);
@@ -372,33 +202,19 @@ function SubheadDashboard({ stored, onLogout }: { stored: Stored; onLogout: () =
 
   const offices = data?.offices ?? [];
   const me = offices.find((o) => o.id === data?.my_office_id);
-  const center: [number, number] = me
-    ? [me.lat, me.lng]
-    : offices[0]
-      ? [offices[0].lat, offices[0].lng]
-      : [-26.2041, 28.0473];
-
   const counts = offices.reduce(
     (acc, office) => {
-      acc[statusOf(office.last_at, statusTime)]++;
+      acc[movementStatus(office.last_at, statusTime)]++;
       return acc;
     },
     { green: 0, orange: 0, red: 0 },
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground">
-      <header className="px-4 py-3 border-b border-border flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <div className="h-8 w-8 rounded-full bg-primary text-primary-foreground grid place-items-center font-bold">
-            C
-          </div>
-          <div>
-            <div className="font-semibold leading-tight">{me?.name ?? "Subhead Office"}</div>
-            <div className="text-xs text-muted-foreground">{me?.town ?? "Live route activity"}</div>
-          </div>
-        </div>
-        <div className="flex items-center gap-3">
+    <div className="workspace">
+      <header className="workspace-header">
+        <CodetaBrand detail="Route office" />
+        <div className="workspace-header-right">
           <ClockDisplay />
           <Button
             size="sm"
@@ -416,52 +232,171 @@ function SubheadDashboard({ stored, onLogout }: { stored: Stored; onLogout: () =
         </div>
       </header>
 
-      <div className="px-4 py-3 grid grid-cols-3 gap-2 text-center text-sm">
-        <div className="rounded-lg border border-border p-2">
-          <div className="font-bold" style={{ color: COLOR.green }}>
-            {counts.green}
+      <main className="route-office-content">
+        <div className="page-heading">
+          <div>
+            <p className="page-eyebrow">YOUR ROUTE, IN FOCUS</p>
+            <h1>{me?.name ?? "Route office"}</h1>
+            <p>
+              {me?.town ? `${me.town} · ` : ""}Understand the movement. Keep your community
+              connected.
+            </p>
           </div>
-          <div className="text-xs text-muted-foreground">Active</div>
+          <button className="workspace-signout" type="button" onClick={() => void refresh()}>
+            <RefreshCw size={13} /> Refresh movement
+          </button>
         </div>
-        <div className="rounded-lg border border-border p-2">
-          <div className="font-bold" style={{ color: COLOR.orange }}>
-            {counts.orange}
+        <div className="route-summary">
+          <div className="metric-card featured">
+            <div className="metric-label">
+              Your route today <Truck size={15} />
+            </div>
+            <div className="metric-number">{data ? (me?.today_count ?? 0) : "—"}</div>
+            <div className="metric-note">Recorded loads · today, SAST</div>
           </div>
-          <div className="text-xs text-muted-foreground">Quiet</div>
+          {(["green", "orange", "red"] as const).map((status) => (
+            <div className="metric-card" key={status}>
+              <div className="route-summary-status">
+                <MovementPulse status={status} />
+                <div>
+                  <div className="metric-number">{data ? counts[status] : "—"}</div>
+                </div>
+              </div>
+              <div className="metric-label">{MOVEMENT[status].label}</div>
+              <div className="metric-note mt-2">{MOVEMENT[status].description}</div>
+            </div>
+          ))}
         </div>
-        <div className="rounded-lg border border-border p-2">
-          <div className="font-bold" style={{ color: COLOR.red }}>
-            {counts.red}
+        <div className="route-map-layout">
+          <section className="workspace-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>
+                  <MapPin size={14} /> The movement map
+                </h2>
+                <p>Your branch’s route offices. Select a point for more detail.</p>
+              </div>
+              <span className="status-tag">{data ? "Updates every 15s" : "Connecting…"}</span>
+            </div>
+            <div className="route-map mt-5">
+              {data ? (
+                <Suspense fallback={<p className="workspace-empty">Loading map…</p>}>
+                  <RouteOfficeMap
+                    offices={offices}
+                    activeOfficeId={data.my_office_id}
+                    focusedOfficeId={focusedOfficeId}
+                    now={statusTime}
+                  />
+                </Suspense>
+              ) : (
+                <p className="workspace-empty">Loading your route network…</p>
+              )}
+            </div>
+            <div className="map-panel-footer">
+              <MovementLegend />
+              <span>Based on last recorded load</span>
+            </div>
+          </section>
+          <section className="workspace-panel">
+            <div className="panel-heading">
+              <div>
+                <h2>Movement at a glance</h2>
+                <p>Today’s route loads, by office</p>
+              </div>
+              <ArrowUpRight size={17} className="text-muted-foreground" />
+            </div>
+            <div className="panel-body">
+              <div className="rank-activity-list">
+                {offices.map((office) => {
+                  const status = movementStatus(office.last_at, statusTime);
+                  return (
+                    <div className="rank-activity-row" key={office.id}>
+                      <MovementPulse status={status} small />
+                      <div className="rank-activity-main">
+                        <div className="rank-activity-top">
+                          <span>{office.name}</span>
+                          <strong>{office.today_count}</strong>
+                        </div>
+                        <div className={`activity-track movement-${status}`}>
+                          <span
+                            style={{
+                              width: `${(office.today_count / Math.max(1, ...offices.map((item) => item.today_count))) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <p className="activity-subtext">
+                          {MOVEMENT[status].label}
+                          {office.id === me?.id ? " · Your office" : ""}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {offices.length === 0 && (
+                <p className="workspace-empty">
+                  {data
+                    ? "No offices are assigned to this branch yet."
+                    : "Loading office activity…"}
+                </p>
+              )}
+              <p className="workspace-footnote">
+                Green: a load in the last 15 minutes. Amber: 15–60 minutes. Red: no load in the last
+                hour. Offices sharing a route show the same route total.
+              </p>
+            </div>
+          </section>
+        </div>
+        <div className="page-heading mt-8 mb-0">
+          <div>
+            <h2 className="text-sm font-semibold">Your connected offices</h2>
+            <p>A closer look at each office. Select a card to locate it on the map.</p>
           </div>
-          <div className="text-xs text-muted-foreground">Idle</div>
         </div>
-      </div>
-
-      <div className="flex-1 min-h-[400px] mx-4 mb-4 rounded-xl overflow-hidden border border-border">
-        <MapContainer
-          center={center}
-          zoom={11}
-          style={{ height: "100%", width: "100%", minHeight: 400 }}
-        >
-          <TileLayer
-            attribution="&copy; OpenStreetMap"
-            url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-          />
-          <OfficeMarkers offices={offices} activeOfficeId={data?.my_office_id} now={statusTime} />
-        </MapContainer>
-      </div>
-
-      <div className="px-4 pb-4 flex items-center justify-center gap-4 text-xs text-muted-foreground">
-        <span className="flex items-center gap-1">
-          <MapPin className="h-3 w-3" style={{ color: COLOR.green }} /> Active &lt;15m
-        </span>
-        <span className="flex items-center gap-1">
-          <MapPin className="h-3 w-3" style={{ color: COLOR.orange }} /> Quiet &lt;1h
-        </span>
-        <span className="flex items-center gap-1">
-          <MapPin className="h-3 w-3" style={{ color: COLOR.red }} /> Idle
-        </span>
-      </div>
+        <div className="office-cards">
+          {offices.map((office) => {
+            const status = movementStatus(office.last_at, statusTime);
+            return (
+              <button
+                type="button"
+                key={office.id}
+                className={`office-card text-left ${office.id === me?.id ? "current" : ""}`}
+                onClick={() => setFocusedOfficeId(office.id)}
+                aria-label={`Locate ${office.name} on map`}
+              >
+                <div className="office-card-top">
+                  <MovementPulse status={status} />
+                  <span>{office.id === me?.id ? "YOUR OFFICE" : "ROUTE OFFICE"}</span>
+                </div>
+                <h3>{office.name}</h3>
+                <p>{office.town ?? "Branch network"}</p>
+                <div className="office-card-metric">
+                  {office.today_count}
+                  <span>route loads today</span>
+                </div>
+                <div
+                  className={`activity-subtext movement-${status}`}
+                  style={{ color: "var(--movement-color)" }}
+                >
+                  {MOVEMENT[status].label}
+                </div>
+                <div className="office-card-footer">
+                  <span>
+                    {office.last_at
+                      ? `Last load ${new Date(office.last_at).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Johannesburg" })}`
+                      : "No loads today"}
+                  </span>
+                  <span>{office.overloads} overloads</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+        <p className="workspace-footnote">
+          Movement colours indicate recent activity, not passenger demand or taxi availability. All
+          times are South African Standard Time.
+        </p>
+      </main>
     </div>
   );
 }

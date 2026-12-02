@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as LongDistanceRouteImport } from './routes/long-distance'
 import { Route as MarshalRouteImport } from './routes/marshal'
 import { Route as PatrollerRouteImport } from './routes/patroller'
 import { Route as RegisterOwnerRouteImport } from './routes/register-owner'
@@ -20,6 +21,7 @@ import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminOwnersRouteImport } from './routes/admin/owners'
 import { Route as AdminPatrolRouteImport } from './routes/admin/patrol'
 import { Route as AdminReportsRouteImport } from './routes/admin/reports'
+import { Route as AdminSettingsRouteImport } from './routes/admin/settings'
 import { Route as AdminSubheadsRouteImport } from './routes/admin/subheads'
 import { Route as AdminTeamRouteImport } from './routes/admin/team'
 
@@ -36,6 +38,11 @@ const AdminRoute = AdminRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LongDistanceRoute = LongDistanceRouteImport.update({
+  id: '/long-distance',
+  path: '/long-distance',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MarshalRoute = MarshalRouteImport.update({
@@ -78,6 +85,11 @@ const AdminReportsRoute = AdminReportsRouteImport.update({
   path: '/reports',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminSettingsRoute = AdminSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AdminRoute,
+} as any)
 const AdminSubheadsRoute = AdminSubheadsRouteImport.update({
   id: '/subheads',
   path: '/subheads',
@@ -93,6 +105,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/login': typeof LoginRoute
+  '/long-distance': typeof LongDistanceRoute
   '/marshal': typeof MarshalRoute
   '/patroller': typeof PatrollerRoute
   '/register-owner': typeof RegisterOwnerRoute
@@ -100,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/admin/owners': typeof AdminOwnersRoute
   '/admin/patrol': typeof AdminPatrolRoute
   '/admin/reports': typeof AdminReportsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/subheads': typeof AdminSubheadsRoute
   '/admin/team': typeof AdminTeamRoute
   '/admin/': typeof AdminIndexRoute
@@ -107,6 +121,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
+  '/long-distance': typeof LongDistanceRoute
   '/marshal': typeof MarshalRoute
   '/patroller': typeof PatrollerRoute
   '/register-owner': typeof RegisterOwnerRoute
@@ -114,6 +129,7 @@ export interface FileRoutesByTo {
   '/admin/owners': typeof AdminOwnersRoute
   '/admin/patrol': typeof AdminPatrolRoute
   '/admin/reports': typeof AdminReportsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/subheads': typeof AdminSubheadsRoute
   '/admin/team': typeof AdminTeamRoute
   '/admin': typeof AdminIndexRoute
@@ -123,6 +139,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/admin': typeof AdminRouteWithChildren
   '/login': typeof LoginRoute
+  '/long-distance': typeof LongDistanceRoute
   '/marshal': typeof MarshalRoute
   '/patroller': typeof PatrollerRoute
   '/register-owner': typeof RegisterOwnerRoute
@@ -130,6 +147,7 @@ export interface FileRoutesById {
   '/admin/owners': typeof AdminOwnersRoute
   '/admin/patrol': typeof AdminPatrolRoute
   '/admin/reports': typeof AdminReportsRoute
+  '/admin/settings': typeof AdminSettingsRoute
   '/admin/subheads': typeof AdminSubheadsRoute
   '/admin/team': typeof AdminTeamRoute
   '/admin/': typeof AdminIndexRoute
@@ -140,6 +158,7 @@ export interface FileRouteTypes {
     | '/'
     | '/admin'
     | '/login'
+    | '/long-distance'
     | '/marshal'
     | '/patroller'
     | '/register-owner'
@@ -147,6 +166,7 @@ export interface FileRouteTypes {
     | '/admin/owners'
     | '/admin/patrol'
     | '/admin/reports'
+    | '/admin/settings'
     | '/admin/subheads'
     | '/admin/team'
     | '/admin/'
@@ -154,6 +174,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/login'
+    | '/long-distance'
     | '/marshal'
     | '/patroller'
     | '/register-owner'
@@ -161,6 +182,7 @@ export interface FileRouteTypes {
     | '/admin/owners'
     | '/admin/patrol'
     | '/admin/reports'
+    | '/admin/settings'
     | '/admin/subheads'
     | '/admin/team'
     | '/admin'
@@ -169,6 +191,7 @@ export interface FileRouteTypes {
     | '/'
     | '/admin'
     | '/login'
+    | '/long-distance'
     | '/marshal'
     | '/patroller'
     | '/register-owner'
@@ -176,6 +199,7 @@ export interface FileRouteTypes {
     | '/admin/owners'
     | '/admin/patrol'
     | '/admin/reports'
+    | '/admin/settings'
     | '/admin/subheads'
     | '/admin/team'
     | '/admin/'
@@ -185,6 +209,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRouteWithChildren
   LoginRoute: typeof LoginRoute
+  LongDistanceRoute: typeof LongDistanceRoute
   MarshalRoute: typeof MarshalRoute
   PatrollerRoute: typeof PatrollerRoute
   RegisterOwnerRoute: typeof RegisterOwnerRoute
@@ -212,6 +237,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/long-distance': {
+      id: '/long-distance'
+      path: '/long-distance'
+      fullPath: '/long-distance'
+      preLoaderRoute: typeof LongDistanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/marshal': {
@@ -270,6 +302,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminReportsRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/settings': {
+      id: '/admin/settings'
+      path: '/settings'
+      fullPath: '/admin/settings'
+      preLoaderRoute: typeof AdminSettingsRouteImport
+      parentRoute: typeof AdminRoute
+    }
     '/admin/subheads': {
       id: '/admin/subheads'
       path: '/subheads'
@@ -291,6 +330,7 @@ interface AdminRouteChildren {
   AdminOwnersRoute: typeof AdminOwnersRoute
   AdminPatrolRoute: typeof AdminPatrolRoute
   AdminReportsRoute: typeof AdminReportsRoute
+  AdminSettingsRoute: typeof AdminSettingsRoute
   AdminSubheadsRoute: typeof AdminSubheadsRoute
   AdminTeamRoute: typeof AdminTeamRoute
   AdminIndexRoute: typeof AdminIndexRoute
@@ -300,6 +340,7 @@ const AdminRouteChildren: AdminRouteChildren = {
   AdminOwnersRoute: AdminOwnersRoute,
   AdminPatrolRoute: AdminPatrolRoute,
   AdminReportsRoute: AdminReportsRoute,
+  AdminSettingsRoute: AdminSettingsRoute,
   AdminSubheadsRoute: AdminSubheadsRoute,
   AdminTeamRoute: AdminTeamRoute,
   AdminIndexRoute: AdminIndexRoute,
@@ -311,6 +352,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRouteWithChildren,
   LoginRoute: LoginRoute,
+  LongDistanceRoute: LongDistanceRoute,
   MarshalRoute: MarshalRoute,
   PatrollerRoute: PatrollerRoute,
   RegisterOwnerRoute: RegisterOwnerRoute,
