@@ -1,4 +1,0 @@
-#!/bin/sh
-set -eu
-
-exec node --env-file-if-exists=.env.mysql node_modules/vite/bin/vite.js dev --host 0.0.0.0 --port "${PORT:?PORT must be set}" --strictPort
