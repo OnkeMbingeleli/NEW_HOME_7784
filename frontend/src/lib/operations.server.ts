@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RowDataPacket } from "@/lib/database.server";
 import { requireStaff } from "@/lib/auth.server";
-import { mysqlPool } from "@/lib/mysql.server";
+import { databasePool } from "@/lib/supabase.server";
 
 type Operation =
   | { action: "settings"; dailyCap: number; inspections: boolean }
@@ -9,7 +9,7 @@ type Operation =
 
 export async function updateOperations(data: Operation) {
   const actor = await requireStaff();
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     if (data.action === "settings") {
@@ -59,12 +59,12 @@ export async function ownerMonthlyReport({ month, ownerId }: { month: string; ow
   const sqlDate = (date: Date) => date.toISOString().slice(0, 19).replace("T", " ");
   const start = sqlDate(new Date(Date.UTC(year, monthNumber - 1, 1) - 7200000));
   const end = sqlDate(new Date(Date.UTC(year, monthNumber, 1) - 7200000));
-  const [owners] = await mysqlPool.execute<RowDataPacket[]>(
+  const [owners] = await databasePool.execute<RowDataPacket[]>(
     "SELECT o.id,o.full_name,o.surname,o.owner_code,b.name AS branch FROM codeta_owners o JOIN codeta_branches b ON b.id=o.branch_id WHERE o.id=?",
     [ownerId],
   );
   if (!owners[0]) throw new Error("Owner not found.");
-  const [vehicles] = await mysqlPool.execute<RowDataPacket[]>(
+  const [vehicles] = await databasePool.execute<RowDataPacket[]>(
     `SELECT v.id,v.number_plate,v.make,v.model,v.seats,COALESCE(r.name,'Unassigned') AS route,
        COUNT(l.id) AS loads,
        COUNT(*) FILTER (WHERE l.direction='outbound') AS outbound,
@@ -74,7 +74,7 @@ export async function ownerMonthlyReport({ month, ownerId }: { month: string; ow
      WHERE v.owner_id=? GROUP BY v.id,v.number_plate,v.make,v.model,v.seats,r.name ORDER BY v.number_plate`,
     [start, end, ownerId],
   );
-  const [ranks] = await mysqlPool.execute<RowDataPacket[]>(
+  const [ranks] = await databasePool.execute<RowDataPacket[]>(
     `SELECT v.number_plate,r.name AS rank,rt.name AS route,COUNT(*) AS loads
        FROM codeta_loads l JOIN codeta_vehicles v ON v.id=l.vehicle_id
        JOIN codeta_ranks r ON r.id=l.rank_id JOIN codeta_routes rt ON rt.id=l.route_id
@@ -82,7 +82,7 @@ export async function ownerMonthlyReport({ month, ownerId }: { month: string; ow
       GROUP BY v.number_plate,r.name,rt.name ORDER BY v.number_plate,r.name`,
     [ownerId, start, end],
   );
-  const [issues] = await mysqlPool.execute<RowDataPacket[]>(
+  const [issues] = await databasePool.execute<RowDataPacket[]>(
     `SELECT p.id,p.number_plate,p.report_type,p.description,p.severity,p.status,p.recorded_at
        FROM codeta_patrol_reports p JOIN codeta_vehicles v ON v.number_plate=p.number_plate
       WHERE v.owner_id=? AND p.recorded_at>=? AND p.recorded_at<? ORDER BY p.recorded_at DESC`,

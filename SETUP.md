@@ -4,8 +4,8 @@ CODETA's server is wired to use PostgreSQL on the Supabase project
 `mbbiewnjsjwxknskbltz`. The PostgreSQL driver and runtime adapter are installed;
 the application, staff provisioning scripts, and migration command use
 `DATABASE_URL`. The converted schema and seed data live in
-`backend/supabase/migrations`. MySQL files in `backend/mysql` are retained as
-the source schema and for legacy tooling; they are not used by the app runtime.
+`backend/supabase/migrations`. Supabase/PostgreSQL is the only database
+implementation used by the app runtime.
 The live database is not migrated until you configure `.env.supabase` and run
 the migration command below.
 
@@ -16,6 +16,13 @@ the migration command below.
    → **Connect**. Use the actual database password locally; do not put it in
    chat or commit it. The direct host may require IPv6; use the Supabase session
    pooler URI if your network cannot reach it.
+   Copy the exact shared session-pooler host and port from **Connect**; do not
+   construct the pooler address from the project region. If Node.js reports a
+   certificate verification error, download the database root certificate from
+   **Database Settings → SSL Configuration**, save it locally as
+   `supabase-ca.crt`, and set `DB_SSL_CA_FILE` to that file's path.
+   Certificate verification remains enabled; do not disable it to work around
+   certificate errors.
 3. Keep the database URI server-only. Do not use the publishable key or expose
    a secret key as a browser variable.
 4. Configure the `R2_*` variables in `.env.supabase` for patrol evidence
@@ -32,15 +39,13 @@ npm install
 npm run db:migrate
 ```
 
-The migration runner applies the ordered SQL files in
+The migration runner applies the ordered SQL migration files in
 `backend/supabase/migrations` and tracks completed files in
 `public.codeta_schema_migrations`. Migrations are transactional and can safely
 be re-run. Review and back up the target Supabase database before the first
-run. The first schema migration creates the PostgreSQL equivalents of MySQL
-migrations `001`–`004`, including prefixed `public.codeta_*` tables, indexes,
-constraints, timestamps, and baseline records. The following migration seeds
-the supplied route timetable. This creates schema and baseline data; it does
-not copy existing MySQL records.
+run. The first schema migration creates the PostgreSQL `public.codeta_*`
+tables, indexes, constraints, timestamps, and baseline records. The following
+migration seeds the supplied route timetable.
 
 The `codeta_` prefix avoids collisions with existing unprefixed Supabase
 tables. Row-level security is enabled and direct API roles are restricted;
@@ -61,11 +66,6 @@ These commands load `.env.supabase`. Node.js 22.12+ (or 20.19+) is required.
 `CODETA_USER_ROLE` environment variables. `npm run setup:five` provisions the
 initial staff set and route office; use it only after migrations and provide
 its required route and office coordinates.
-
-The MySQL export files named `codeta_db_codeta_*.sql` are not migration
-scripts. Some contain data and use `DROP TABLE`; do not execute them as an
-installation step. No existing MySQL account or records are automatically
-copied into Supabase.
 
 ## Driver roster and shifts
 

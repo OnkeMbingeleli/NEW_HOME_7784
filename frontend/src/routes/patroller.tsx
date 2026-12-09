@@ -1,10 +1,10 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
-import { useCodetaDb } from "@/lib/mysql.adapter";
-import { useAuth } from "@/lib/auth";
+import { useCallback, useEffect, useState } from "react";
+import { useCodetaDb } from "@/lib/supabase.adapter";
+import { useAuth } from "@/lib/auth-context";
 import { CodetaBrand } from "@/components/CodetaBrand";
 import { VehicleScanner } from "@/components/VehicleScanner";
+import { LongDistancePaperScanner } from "@/components/LongDistancePaperScanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,8 +17,6 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { checkLongDistancePass } from "@/lib/transport.functions";
-import { parseLongDistancePassQr } from "@/lib/vehicle-qr";
 import {
   LogOut,
   ShieldAlert,
@@ -53,13 +51,6 @@ type PlateCheck =
   | { state: "checking" }
   | { state: "unknown"; plate: string }
   | { state: "found"; plate: string; active: boolean; routeName: string | null; seats: number };
-type LongDistanceCheck = {
-  number_plate: string;
-  association_member: boolean;
-  has_pass: boolean;
-  pass: { paper_number: string; association_member: boolean; sold_at: string } | null;
-};
-
 const TYPES: { v: ReportType; label: string; icon: typeof AlertTriangle; hint: string }[] = [
   {
     v: "overload",
@@ -96,12 +87,12 @@ function PatrollerPage() {
   const { user, loading, roles, signOut } = useAuth();
   const codetaDb = useCodetaDb();
   const navigate = useNavigate();
-  const checkLongDistance = useServerFn(checkLongDistancePass);
   useEffect(() => {
     if (!loading && !user) navigate({ to: "/login" });
   }, [loading, user, navigate]);
 
   const isPatroller = roles.includes("patroller") || roles.includes("super_admin");
+  const scannerOnly = roles.includes("scanner") && !isPatroller;
 
   const [ranks, setRanks] = useState<Rank[]>([]);
   const [routes, setRoutes] = useState<RouteRow[]>([]);
@@ -117,7 +108,6 @@ function PatrollerPage() {
   const [plateCheck, setPlateCheck] = useState<PlateCheck>({ state: "idle" });
   const [photos, setPhotos] = useState<File[]>([]);
   const [inspectionEnabled, setInspectionEnabled] = useState<boolean | null>(null);
-  const [longDistanceCheck, setLongDistanceCheck] = useState<LongDistanceCheck | null>(null);
 
   const rankName = ranks.find((r) => r.id === rankId)?.name;
   const routeName = routes.find((r) => r.id === routeId)?.name;
@@ -128,6 +118,7 @@ function PatrollerPage() {
       : "Pick a rank to start patrolling";
 
   useEffect(() => {
+    if (scannerOnly) return;
     (async () => {
       const [{ data: rk }, { data: rt }, settings] = await Promise.all([
         codetaDb.from("ranks").select("id,name,branch_id").order("code"),
@@ -142,10 +133,10 @@ function PatrollerPage() {
       }
       setInspectionEnabled(settings.data?.[0]?.value !== false);
     })();
-  }, []);
+  }, [codetaDb, scannerOnly]);
 
-  async function refresh() {
-    if (!user) return;
+  const refresh = useCallback(async () => {
+    if (!user || scannerOnly) return;
     const { data } = await codetaDb
       .from("patrol_reports")
       .select("id,report_type,severity,status,number_plate,description,recorded_at,pass_fail")
@@ -153,10 +144,10 @@ function PatrollerPage() {
       .order("recorded_at", { ascending: false })
       .limit(20);
     setMine((data ?? []) as Report[]);
-  }
+  }, [codetaDb, scannerOnly, user]);
   useEffect(() => {
-    refresh();
-  }, [user]);
+    void refresh();
+  }, [refresh]);
 
   // A previous check no longer applies once the plate text changes.
   useEffect(() => {
@@ -184,24 +175,6 @@ function PatrollerPage() {
       seats: data.seats,
       routeName: routes.find((r) => r.id === data.primary_route_id)?.name ?? null,
     });
-  }
-
-  async function verifyLongDistancePaper() {
-    const numberPlate = plate.trim().toUpperCase();
-    if (!numberPlate) return toast.error("Scan or enter a vehicle plate first.");
-    setLongDistanceCheck(null);
-    try {
-      setLongDistanceCheck(await checkLongDistance({ data: { number_plate: numberPlate } }));
-    } catch (reason) {
-      toast.error(
-        reason instanceof Error ? reason.message : "The passenger paper could not be checked.",
-      );
-    }
-  }
-
-  async function verifyLongDistanceQr(raw: string) {
-    const data = parseLongDistancePassQr(raw);
-    setLongDistanceCheck(await checkLongDistance({ data }));
   }
 
   async function submit() {
@@ -257,7 +230,7 @@ function PatrollerPage() {
     );
   }
 
-  if (user && !isPatroller) {
+  if (user && !isPatroller && !scannerOnly) {
     return (
       <div className="min-h-screen grid place-items-center p-6 text-center">
         <div>
@@ -269,6 +242,30 @@ function PatrollerPage() {
             <Link to="/">Back home</Link>
           </Button>
         </div>
+      </div>
+    );
+  }
+
+  if (user && scannerOnly) {
+    return (
+      <div className="field-workspace min-h-screen bg-background text-foreground">
+        <header className="workspace-header">
+          <CodetaBrand detail="Patroller workspace · passenger-paper scanner" />
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label="Sign out"
+            onClick={async () => {
+              await signOut();
+              navigate({ to: "/" });
+            }}
+          >
+            <LogOut className="h-4 w-4" />
+          </Button>
+        </header>
+        <main className="max-w-md mx-auto px-4 py-5">
+          <LongDistancePaperScanner />
+        </main>
       </div>
     );
   }
@@ -394,33 +391,7 @@ function PatrollerPage() {
                 {plateCheck.plate} is not registered in the system.
               </p>
             )}
-            <Button
-              type="button"
-              variant="outline"
-              className="mt-2 w-full"
-              onClick={verifyLongDistancePaper}
-              disabled={!plate.trim()}
-            >
-              Check long-distance passenger paper
-            </Button>
-            <div className="mt-2">
-              <VehicleScanner mode="raw" onRawScan={verifyLongDistanceQr} disabled={busy} />
-            </div>
-            {longDistanceCheck && (
-              <p
-                className={`mt-2 rounded-lg border p-2 text-xs ${longDistanceCheck.has_pass ? "border-primary/40 bg-primary/5" : "border-destructive/40 bg-destructive/5"}`}
-              >
-                <strong>
-                  {longDistanceCheck.has_pass
-                    ? `Paper recorded: ${longDistanceCheck.pass?.paper_number}`
-                    : "No active passenger paper recorded"}
-                </strong>
-                <br />
-                {longDistanceCheck.association_member
-                  ? "CODETA association vehicle"
-                  : "NON-ASSOCIATION vehicle"}
-              </p>
-            )}
+            <LongDistancePaperScanner numberPlate={plate} disabled={busy} />
           </div>
 
           <div>

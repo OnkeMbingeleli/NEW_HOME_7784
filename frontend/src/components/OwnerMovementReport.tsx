@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { monthlyMovement } from "@/lib/operations.functions";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Download, Printer, RefreshCw } from "lucide-react";

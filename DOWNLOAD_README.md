@@ -11,8 +11,8 @@ valid local database URI and migration run are required before it is live.
 2. Copy `.env.example` to the ignored `.env.supabase` file and set
    `DATABASE_URL` from Supabase Dashboard → Connect. Add Cloudflare R2 values
    if patrol evidence uploads are required. Never commit the database URI.
-3. Run `npm ci`, then `npm run db:migrate` to create the converted PostgreSQL
-   tables and seed the route timetable. This does not copy MySQL records.
+3. Run `npm ci`, then `npm run db:migrate` to create the Supabase/PostgreSQL
+   tables and seed the route timetable.
 4. Use the five-login command below, explicitly selecting an existing route or
    providing a real route name/code for first-time setup. Alternatively create
    just the initial administrator with `npm run setup:staff` in `SETUP.md`.
@@ -101,8 +101,9 @@ working credentials.
   after 60 days; setup details are in `SETUP.md`.
 - Head office account creation for marshal, patroller, route-office and scanner
   workspaces.
-- Long-distance passenger-paper recording and scanner checks, including a
-  non-association vehicle flag.
+- Long-distance passenger-paper recording for route offices, with paper QR
+  scanning embedded in Marshal and Patroller workspaces (including scanner-only
+  legacy accounts).
 - Office map, movement signals and head-office charts sourced from existing data.
 - Monthly **owner movement** reports: loads per vehicle, rank/route breakdowns,
   patrol issues, CSV export and browser Print / Save as PDF.
@@ -127,12 +128,5 @@ working credentials.
 
 ```sh
 npm test
-npm run package:zip
 npm run build
 ```
-
-The source ZIP is written to `public/downloads/kuwait-operations.zip` and linked
-from the sign-in page. Run the packaging command before a production build if
-you want the download included in that build. Packaging also updates the
-download in an already-built `dist/client` directory. Remove the public source download in a production-only
-deployment if the source should no longer be publicly downloadable.

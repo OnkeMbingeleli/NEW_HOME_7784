@@ -1,10 +1,11 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { useCodetaDb } from "@/lib/mysql.adapter";
-import { useAuth } from "@/lib/auth";
+import { useCodetaDb } from "@/lib/supabase.adapter";
+import { useAuth } from "@/lib/auth-context";
 import { CodetaBrand } from "@/components/CodetaBrand";
 import { VehicleScanner } from "@/components/VehicleScanner";
+import { LongDistancePaperScanner } from "@/components/LongDistancePaperScanner";
 import { startOfSastDay } from "@/lib/time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -198,7 +199,7 @@ function MarshalPage() {
     [codetaDb],
   );
 
-  async function refreshOperationalReports() {
+  const refreshOperationalReports = useCallback(async () => {
     if (!user) return;
     const [{ data: alerts }, { data: emergencies }] = await Promise.all([
       codetaDb
@@ -237,11 +238,11 @@ function MarshalPage() {
         createdAt: entry.created_at,
       })),
     );
-  }
+  }, [codetaDb, routes, user]);
 
   useEffect(() => {
     void refreshOperationalReports();
-  }, [user, routes]);
+  }, [refreshOperationalReports]);
 
   // Wrong-route check, debounced so we don't query on every keystroke.
   useEffect(() => {
@@ -278,7 +279,7 @@ function MarshalPage() {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [plate, routeId, routes]);
+  }, [codetaDb, plate, routeId, routes]);
 
   // load picklists + cap
   useEffect(() => {
@@ -339,7 +340,7 @@ function MarshalPage() {
           (availableRoutes.length === 1 ? availableRoutes[0].id : ""),
       );
     })();
-  }, [user, codetaDb, canMarshal]);
+  }, [canMarshal, codetaDb, user]);
 
   useEffect(() => {
     if (!branchId || !canMarshal) return;
@@ -506,7 +507,7 @@ function MarshalPage() {
   }
 
   // today's loads at this rank/route
-  async function refreshToday() {
+  const refreshToday = useCallback(async () => {
     if (!rankId || !routeId) {
       setTodayLoads([]);
       return;
@@ -565,10 +566,10 @@ function MarshalPage() {
         driver_name: load.driver_shift_id ? (shiftDrivers.get(load.driver_shift_id) ?? null) : null,
       })),
     );
-  }
+  }, [codetaDb, rankId, routeId]);
   useEffect(() => {
-    refreshToday();
-  }, [rankId, routeId]);
+    void refreshToday();
+  }, [refreshToday]);
 
   // realtime
   useEffect(() => {
@@ -587,7 +588,7 @@ function MarshalPage() {
     return () => {
       codetaDb.removeChannel(ch);
     };
-  }, [rankId, routeId]);
+  }, [codetaDb, rankId, refreshQueue, refreshToday, routeId]);
 
   const plateCount = useMemo(() => {
     const p = plate.trim().toUpperCase();
@@ -1064,6 +1065,7 @@ function MarshalPage() {
             }}
           />
           <VehicleScanner onScan={acceptVehicleSticker} disabled={busy} />
+          <LongDistancePaperScanner numberPlate={plate} disabled={busy} />
           {plate && (
             <p className="text-xs text-muted-foreground">
               {plateCount > 0

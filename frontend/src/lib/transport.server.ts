@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RowDataPacket } from "@/lib/database.server";
 import { requireUser, type CodetaUser } from "@/lib/auth.server";
-import { mysqlPool } from "@/lib/mysql.server";
+import { databasePool } from "@/lib/supabase.server";
 
 function isStaff(user: CodetaUser) {
   return user.roles.some((role) => ["master_key", "super_admin", "management"].includes(role));
@@ -15,7 +15,7 @@ async function assertDispatchAssignment(
 ) {
   if (isStaff(user)) return;
   if (!user.roles.includes("marshal")) throw new Error("Marshal access is required.");
-  const [assignments] = await mysqlPool.execute<RowDataPacket[]>(
+  const [assignments] = await databasePool.execute<RowDataPacket[]>(
     `SELECT a.id FROM codeta_marshal_assignments a
        JOIN codeta_routes r ON r.id=a.route_id AND r.branch_id=a.branch_id
        JOIN codeta_ranks k ON k.id=? AND k.branch_id=a.branch_id
@@ -27,7 +27,7 @@ async function assertDispatchAssignment(
 }
 
 async function routeBranch(routeId: string) {
-  const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [rows] = await databasePool.execute<RowDataPacket[]>(
     "SELECT branch_id FROM codeta_routes WHERE id=?",
     [routeId],
   );
@@ -36,7 +36,7 @@ async function routeBranch(routeId: string) {
 }
 
 async function queueContext(routeId: string, rankId: string) {
-  const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [rows] = await databasePool.execute<RowDataPacket[]>(
     `SELECT r.branch_id FROM codeta_routes r
        JOIN codeta_ranks k ON k.id=? AND k.branch_id=r.branch_id
       WHERE r.id=?`,
@@ -56,7 +56,7 @@ export async function readDispatchQueue({
   const user = await requireUser();
   const branchId = await queueContext(route_id, rank_id);
   await assertDispatchAssignment(user, route_id, rank_id, branchId);
-  const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [rows] = await databasePool.execute<RowDataPacket[]>(
     `SELECT id,queue_number,number_plate,status,overtaken_count,registered_at
        FROM codeta_dispatch_queue
       WHERE branch_id=? AND route_id=? AND rank_id=?
@@ -86,7 +86,7 @@ export async function registerVehicleInQueue(input: {
   await assertDispatchAssignment(user, input.route_id, input.rank_id, branchId);
   const plate = input.number_plate.trim().toUpperCase();
   if (!/^[A-Z0-9 -]{3,24}$/.test(plate)) throw new Error("Enter a valid vehicle plate.");
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   const entryId = randomUUID();
   try {
     await connection.beginTransaction();
@@ -155,7 +155,7 @@ export async function registerVehicleInQueue(input: {
 
 export async function updateQueuePresence({ entry_id, away }: { entry_id: string; away: boolean }) {
   const user = await requireUser();
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     const [entries] = await connection.execute<RowDataPacket[]>(
@@ -215,7 +215,7 @@ export async function createLongDistancePass(input: {
   const plate = input.number_plate.trim().toUpperCase();
   if (!/^[A-Z0-9-]{1,64}$/.test(paperNumber)) throw new Error("Enter a valid paper number.");
   if (!/^[A-Z0-9 -]{3,24}$/.test(plate)) throw new Error("Enter a valid vehicle plate.");
-  const [vehicles] = await mysqlPool.execute<RowDataPacket[]>(
+  const [vehicles] = await databasePool.execute<RowDataPacket[]>(
     `SELECT v.id FROM codeta_vehicles v
        JOIN codeta_owners o ON o.id=v.owner_id AND o.status='approved'
       WHERE v.number_plate=? LIMIT 1`,
@@ -223,7 +223,7 @@ export async function createLongDistancePass(input: {
   );
   const associationVehicleId = vehicles[0]?.id ?? null;
   const passId = randomUUID();
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     await connection.execute(
@@ -261,15 +261,21 @@ export async function inspectLongDistancePass(
   const user = await requireUser();
   if (
     !user.roles.some((role) =>
-      ["scanner", "patroller", "route_office", "management", "super_admin", "master_key"].includes(
-        role,
-      ),
+      [
+        "scanner",
+        "marshal",
+        "patroller",
+        "route_office",
+        "management",
+        "super_admin",
+        "master_key",
+      ].includes(role),
     )
   ) {
     throw new Error("Scanner or patroller access is required.");
   }
   if ("pass_id" in input) {
-    const [passes] = await mysqlPool.execute<RowDataPacket[]>(
+    const [passes] = await databasePool.execute<RowDataPacket[]>(
       `SELECT number_plate,paper_number,association_member,sold_at
          FROM codeta_long_distance_passes
         WHERE id=? AND active=TRUE LIMIT 1`,
@@ -290,13 +296,13 @@ export async function inspectLongDistancePass(
   }
   const plate = input.number_plate.trim().toUpperCase();
   if (!/^[A-Z0-9 -]{3,24}$/.test(plate)) throw new Error("Enter a valid vehicle plate.");
-  const [vehicles] = await mysqlPool.execute<RowDataPacket[]>(
+  const [vehicles] = await databasePool.execute<RowDataPacket[]>(
     `SELECT v.id FROM codeta_vehicles v
        JOIN codeta_owners o ON o.id=v.owner_id AND o.status='approved'
       WHERE v.number_plate=? LIMIT 1`,
     [plate],
   );
-  const [passes] = await mysqlPool.execute<RowDataPacket[]>(
+  const [passes] = await databasePool.execute<RowDataPacket[]>(
     `SELECT paper_number,association_member,sold_at
        FROM codeta_long_distance_passes
       WHERE number_plate=? AND active=TRUE
@@ -327,7 +333,7 @@ export async function readLongDistancePasses() {
   ) {
     throw new Error("Route-office access is required to view passenger-paper records.");
   }
-  const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [rows] = await databasePool.execute<RowDataPacket[]>(
     `SELECT id,paper_number,number_plate,association_member,active,sold_at
        FROM codeta_long_distance_passes
       ORDER BY sold_at DESC LIMIT 100`,

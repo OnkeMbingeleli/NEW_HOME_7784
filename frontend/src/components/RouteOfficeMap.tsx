@@ -19,7 +19,7 @@ function MapFocus({ office }: { office?: MapOffice }) {
   const map = useMap();
   useEffect(() => {
     if (office) map.setView([office.lat, office.lng], 12);
-  }, [office?.id, map]);
+  }, [office, map]);
   return null;
 }
 

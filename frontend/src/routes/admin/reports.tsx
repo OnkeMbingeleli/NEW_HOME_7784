@@ -4,7 +4,7 @@ import { Download, FileBarChart } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { OwnerMovementReport } from "@/components/OwnerMovementReport";
 
 export const Route = createFileRoute("/admin/reports")({
@@ -106,7 +106,7 @@ function MonthlyOwnerReport() {
     return () => {
       active = false;
     };
-  }, [month]);
+  }, [codetaDb, month]);
 
   const counts = {
     total: rows.length,

@@ -1,5 +1,5 @@
 import { requireUser } from "@/lib/auth.server";
-import { mysqlPool } from "@/lib/mysql.server";
+import { databasePool } from "@/lib/supabase.server";
 import type { RowDataPacket } from "@/lib/database.server";
 
 export async function resolveSticker(data: { plate: string; token: string }) {
@@ -19,7 +19,7 @@ export async function resolveSticker(data: { plate: string; token: string }) {
   ) {
     throw new Error("Operations access is required.");
   }
-  const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [rows] = await databasePool.execute<RowDataPacket[]>(
     `SELECT v.number_plate, v.active, o.status AS owner_status
        FROM codeta_vehicles v JOIN codeta_owners o ON o.id = v.owner_id
       WHERE v.number_plate = ? AND v.qr_token = ? LIMIT 1`,

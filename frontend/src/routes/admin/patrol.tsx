@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { useCodetaDb } from "@/lib/mysql.adapter";
-import { useAuth } from "@/lib/auth";
+import { useCallback, useEffect, useState } from "react";
+import { useCodetaDb } from "@/lib/supabase.adapter";
+import { useAuth } from "@/lib/auth-context";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -51,7 +51,7 @@ function PatrolPage() {
   const [routes, setRoutes] = useState<{ id: string; name: string }[]>([]);
   const [filter, setFilter] = useState<string>("open");
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const [{ data: r, error: reportError }, { data: p }, { data: rk }, { data: rt }] =
       await Promise.all([
         codetaDb
@@ -85,9 +85,9 @@ function PatrolPage() {
     setProfiles((p ?? []) as Profile[]);
     setRanks(rk ?? []);
     setRoutes(rt ?? []);
-  }
+  }, [codetaDb]);
   useEffect(() => {
-    refresh();
+    void refresh();
     const ch = codetaDb
       .channel("patrol_reports_admin")
       .on("postgres_changes", { event: "*", schema: "public", table: "patrol_reports" }, refresh)
@@ -95,7 +95,7 @@ function PatrolPage() {
     return () => {
       codetaDb.removeChannel(ch);
     };
-  }, []);
+  }, [codetaDb, refresh]);
 
   async function setStatus(id: string, status: "reviewed" | "resolved") {
     const { error } = await codetaDb

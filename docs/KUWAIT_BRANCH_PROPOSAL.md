@@ -61,7 +61,7 @@ job infrastructure and is a separate release item.
 
 ## Hosting and security
 
-Use central cloud hosting with HTTPS, a Node runtime, MySQL 8 and R2 for
+Use central cloud hosting with HTTPS, a Node runtime, Supabase/PostgreSQL and R2 for
 evidence in this existing implementation. Do not rely on a phone/laptop as the
 sole database. Preserve password hashing, role/assignment enforcement, audit
 records and restricted database accounts. Backups and restore drills must be

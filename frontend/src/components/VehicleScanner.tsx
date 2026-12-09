@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { Camera, ImagePlus, Loader2, ScanLine, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,55 +35,61 @@ export function VehicleScanner({
   const generation = useRef(0);
   const resolve = useServerFn(resolveVehicleQr);
 
-  function stop() {
+  const stop = useCallback(() => {
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
     setCamera(false);
-  }
-  function close(next: boolean) {
-    if (!next) {
-      generation.current++;
-      stop();
-      setBusy(false);
-      verifying.current = false;
-    }
-    setOpen(next);
-    setError(null);
-  }
-
-  async function accept(raw: string) {
-    if (verifying.current) return;
-    verifying.current = true;
-    const current = generation.current;
-    stop();
-    setBusy(true);
-    try {
-      if (mode === "raw") {
-        if (!onRawScan) throw new Error("A passenger-paper scan handler is required.");
-        await onRawScan(raw);
-        if (current === generation.current) close(false);
-        return;
-      }
-      if (!onScan) throw new Error("A vehicle sticker scan handler is required.");
-      const parsed = parseVehicleQr(raw);
-      const result = await resolve({ data: parsed });
-      if (current !== generation.current) return;
-      onScan(result.plate, parsed.token);
-      close(false);
-    } catch (reason) {
-      if (current === generation.current)
-        setError(
-          reason instanceof Error
-            ? reason.message
-            : "The sticker could not be verified. Check your connection.",
-        );
-    } finally {
-      if (current === generation.current) {
-        verifying.current = false;
+  }, []);
+  const close = useCallback(
+    (next: boolean) => {
+      if (!next) {
+        generation.current++;
+        stop();
         setBusy(false);
+        verifying.current = false;
       }
-    }
-  }
+      setOpen(next);
+      setError(null);
+    },
+    [stop],
+  );
+
+  const accept = useCallback(
+    async (raw: string) => {
+      if (verifying.current) return;
+      verifying.current = true;
+      const current = generation.current;
+      stop();
+      setBusy(true);
+      try {
+        if (mode === "raw") {
+          if (!onRawScan) throw new Error("A passenger-paper scan handler is required.");
+          await onRawScan(raw);
+          if (current === generation.current) close(false);
+          return;
+        }
+        if (!onScan) throw new Error("A vehicle sticker scan handler is required.");
+        const parsed = parseVehicleQr(raw);
+        const result = await resolve({ data: parsed });
+        if (current !== generation.current) return;
+        onScan(result.plate, parsed.token);
+        close(false);
+      } catch (reason) {
+        if (current === generation.current)
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "The sticker could not be verified. Check your connection.",
+          );
+      } finally {
+        if (current === generation.current) {
+          verifying.current = false;
+          setBusy(false);
+        }
+      }
+    },
+    [close, mode, onRawScan, onScan, resolve, stop],
+  );
 
   async function start() {
     setError(null);
@@ -146,7 +152,7 @@ export function VehicleScanner({
       clearTimeout(timer);
       el.srcObject = null;
     };
-  }, [camera, open]);
+  }, [accept, camera, open, stop]);
 
   useEffect(
     () => () => {

@@ -1,27 +1,9 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import {
-  getCurrentUser,
-  signOut as signOutFunction,
-  type AppRole,
-  type CodetaUser,
-} from "@/lib/auth.functions";
+import { getCurrentUser, signOut as signOutFunction, type CodetaUser } from "@/lib/auth.functions";
+import { AuthContext, type AuthProviderProps } from "@/lib/auth-context";
 
-type AuthContextValue = {
-  user: CodetaUser | null;
-  loading: boolean;
-  roles: AppRole[];
-  isStaff: boolean;
-  isAdmin: boolean;
-  isMasterKey: boolean;
-  roleLoadError: string | null;
-  refresh: () => Promise<CodetaUser | null>;
-  signOut: () => Promise<void>;
-};
-
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
-export function AuthProvider({ children }: { children: ReactNode }) {
+export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<CodetaUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [roleLoadError, setRoleLoadError] = useState<string | null>(null);
@@ -75,10 +57,4 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext.Provider>
   );
-}
-
-export function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) throw new Error("useAuth must be used within AuthProvider");
-  return context;
 }

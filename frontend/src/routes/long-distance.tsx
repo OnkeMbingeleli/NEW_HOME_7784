@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import QRCode from "qrcode";
 import { CodetaBrand } from "@/components/CodetaBrand";
@@ -7,7 +7,7 @@ import { VehicleScanner } from "@/components/VehicleScanner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAuth } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import {
   checkLongDistancePass,
   listLongDistancePasses,
@@ -56,17 +56,17 @@ function LongDistancePage() {
     if (!loading && !user) void navigate({ to: "/login" });
   }, [loading, user, navigate]);
 
-  async function refreshRecords() {
+  const refreshRecords = useCallback(async () => {
     if (!canSell) return;
     try {
       setRecords(await listPasses());
     } catch (reason) {
       toast.error(reason instanceof Error ? reason.message : "Could not load paper records.");
     }
-  }
+  }, [canSell, listPasses]);
   useEffect(() => {
     void refreshRecords();
-  }, [canSell]);
+  }, [refreshRecords]);
 
   async function savePass(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();

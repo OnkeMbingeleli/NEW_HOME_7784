@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCallback, useEffect, useState } from "react";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { useAuth } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import { createFieldAccount } from "@/lib/auth.functions";
 import { useServerFn } from "@tanstack/react-start";
 
@@ -83,7 +83,7 @@ function TeamPage() {
   >("marshal");
   const [accountBusy, setAccountBusy] = useState(false);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const [
       { data: p },
       { data: r },
@@ -113,10 +113,10 @@ function TeamPage() {
     if (driverError) toast.error(`Could not load the driver roster: ${driverError.message}`);
     else setDrivers((d ?? []) as Driver[]);
     setDriverBranchId((current) => current || b?.[0]?.id || "");
-  }
+  }, [codetaDb]);
   useEffect(() => {
-    refresh();
-  }, []);
+    void refresh();
+  }, [refresh]);
 
   const superAdminCount = new Set(
     roles.filter((r) => r.role === "super_admin" || r.role === "master_key").map((r) => r.user_id),

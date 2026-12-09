@@ -5,7 +5,7 @@ import { subheadHeartbeat, subheadLogout, getSubheadMapData } from "@/lib/subhea
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { ArrowUpRight, LogOut, MapPin, RefreshCw, Truck } from "lucide-react";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { CodetaBrand } from "@/components/CodetaBrand";
 import { MovementLegend, MovementPulse } from "@/components/MovementVisuals";
 import { MOVEMENT, movementStatus } from "@/lib/movement";
@@ -177,7 +177,7 @@ function SubheadDashboard({ stored, onLogout }: { stored: Stored; onLogout: () =
       clearInterval(statusTimer);
       codetaDb.removeChannel(ch);
     };
-  }, [refresh, heartbeat, stored.device_token]);
+  }, [refresh, heartbeat, stored.device_token, codetaDb]);
 
   if (err) {
     return (

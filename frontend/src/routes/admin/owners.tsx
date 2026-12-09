@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCallback, useEffect, useState } from "react";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -48,7 +48,7 @@ function OwnersPage() {
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [routes, setRoutes] = useState<Record<string, string>>({});
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const [{ data: o }, { data: v }, { data: r }] = await Promise.all([
       codetaDb.from("owners").select("*").order("created_at", { ascending: false }),
       codetaDb.from("vehicles").select("*"),
@@ -57,10 +57,10 @@ function OwnersPage() {
     setOwners((o ?? []) as Owner[]);
     setVehicles((v ?? []) as Vehicle[]);
     setRoutes(Object.fromEntries((r ?? []).map((x) => [x.id, x.name])));
-  }
+  }, [codetaDb]);
   useEffect(() => {
-    refresh();
-  }, []);
+    void refresh();
+  }, [refresh]);
 
   async function setStatus(id: string, status: Owner["status"]) {
     const { error } = await codetaDb.from("owners").update({ status }).eq("id", id);

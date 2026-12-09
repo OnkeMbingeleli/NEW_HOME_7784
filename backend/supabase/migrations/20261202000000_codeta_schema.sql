@@ -1,5 +1,5 @@
--- PostgreSQL equivalent of the CODETA schema in backend/mysql/001-004.
--- Kept under codeta_* names so it can coexist with the older public schema.
+-- Supabase/PostgreSQL schema for the CODETA application.
+-- Kept under codeta_* names so it can coexist with older public schema tables.
 CREATE TABLE IF NOT EXISTS public.codeta_branches (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name varchar(120) NOT NULL,

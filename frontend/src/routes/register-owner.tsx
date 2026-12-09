@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent } from "react";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { CodetaBrand } from "@/components/CodetaBrand";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

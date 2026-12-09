@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
   adminListOffices,
@@ -56,7 +56,7 @@ function AdminSubheads() {
   const [lng, setLng] = useState("28.0473");
   const [code, setCode] = useState("");
 
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     setLoading(true);
     try {
       const r = await list({ data: {} });
@@ -68,11 +68,11 @@ function AdminSubheads() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [list]);
 
   useEffect(() => {
-    refresh();
-  }, []);
+    void refresh();
+  }, [refresh]);
 
   const usedRouteIds = new Set(offices.map((o) => o.route_id));
   const availableRoutes = routes.filter((r) => !usedRouteIds.has(r.id));

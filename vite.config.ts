@@ -11,6 +11,7 @@ export default defineConfig({
     tanstackStart({
       srcDirectory: "frontend/src",
       start: { entry: "frontend/src/start.ts" },
+      server: { entry: "frontend/src/server.ts" },
     }),
     react(),
   ],

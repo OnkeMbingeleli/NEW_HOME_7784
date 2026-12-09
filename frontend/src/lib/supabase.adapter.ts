@@ -5,7 +5,7 @@ import {
   rpcCodeta,
   signedPatrolEvidence,
   uploadPatrolEvidence,
-} from "@/lib/mysql.functions";
+} from "@/lib/supabase.functions";
 import { useServerFn } from "@tanstack/react-start";
 
 type QueryError = { message: string };

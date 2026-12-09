@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 
 export type RowDataPacket = QueryResultRow;
@@ -50,11 +51,17 @@ let pool: Pool | undefined;
 function getPool() {
   if (!pool) {
     const config = getConnectionString();
+    const caFile = process.env.DB_SSL_CA_FILE?.trim();
     pool = new Pool({
       connectionString: config.connectionString,
       max: 10,
       connectionTimeoutMillis: 10_000,
-      ssl: config.isLocal ? false : { rejectUnauthorized: true },
+      ssl: config.isLocal
+        ? false
+        : {
+            rejectUnauthorized: true,
+            ...(caFile ? { ca: readFileSync(caFile, "utf8") } : {}),
+          },
     });
   }
   return pool;

@@ -7,7 +7,7 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import type { RowDataPacket } from "@/lib/database.server";
-import { mysqlPool } from "@/lib/mysql.server";
+import { databasePool } from "@/lib/supabase.server";
 
 const SESSION_COOKIE = "codeta_session";
 const SESSION_SECONDS = 60 * 60 * 24 * 7;
@@ -72,7 +72,7 @@ function toUser(row: RowDataPacket, roles: AppRole[]): CodetaUser {
 export async function currentUser() {
   const token = getCookie(cookieName());
   if (!token) return null;
-  const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [rows] = await databasePool.execute<RowDataPacket[]>(
     `SELECT p.id, p.email, p.full_name, p.surname, p.title, p.status
        FROM codeta_auth_sessions s
        JOIN codeta_profiles p ON p.id = s.user_id
@@ -81,7 +81,7 @@ export async function currentUser() {
   );
   const row = rows[0];
   if (!row || row.status !== "active") return null;
-  const [roleRows] = await mysqlPool.execute<RowDataPacket[]>(
+  const [roleRows] = await databasePool.execute<RowDataPacket[]>(
     "SELECT role FROM codeta_user_roles WHERE user_id = ?",
     [row.id],
   );
@@ -116,7 +116,7 @@ export async function requireAdmin() {
 export async function signInWithPassword(data: { email: string; password: string }) {
   const email = data.email.trim().toLowerCase();
   const emailHash = digest(email);
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     await connection.execute(
@@ -168,7 +168,7 @@ export async function signInWithPassword(data: { email: string; password: string
       path: "/",
       maxAge: SESSION_SECONDS,
     });
-    const [roles] = await mysqlPool.execute<RowDataPacket[]>(
+    const [roles] = await databasePool.execute<RowDataPacket[]>(
       "SELECT role FROM codeta_user_roles WHERE user_id = ?",
       [account.id],
     );
@@ -190,7 +190,7 @@ export async function signInWithPassword(data: { email: string; password: string
 export async function signOutCurrent() {
   const token = getCookie(cookieName());
   if (token) {
-    await mysqlPool.execute("DELETE FROM codeta_auth_sessions WHERE token_hash = ?", [
+    await databasePool.execute("DELETE FROM codeta_auth_sessions WHERE token_hash = ?", [
       digest(token),
     ]);
   }
@@ -218,7 +218,7 @@ export async function createStaffAccount(input: {
 }) {
   const id = randomUUID();
   const password_hash = await makePasswordHash(input.password);
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     if (input.roles.some((role) => ["super_admin", "master_key"].includes(role))) {

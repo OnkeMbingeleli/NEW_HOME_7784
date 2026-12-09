@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
-import { useCodetaDb } from "@/lib/mysql.adapter";
+import { useCodetaDb } from "@/lib/supabase.adapter";
 import { startOfSastDay } from "@/lib/time";
 import {
   Activity,

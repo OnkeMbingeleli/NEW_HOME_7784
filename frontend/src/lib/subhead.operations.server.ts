@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID, pbkdf2Sync, timingSafeEqual } from
 import type { RowDataPacket } from "@/lib/database.server";
 import { z } from "zod";
 import { requireStaff } from "@/lib/auth.server";
-import { mysqlPool } from "@/lib/mysql.server";
+import { databasePool } from "@/lib/supabase.server";
 import { startOfSastDay } from "@/lib/time";
 
 const MAX_DEVICES = 2 as const;
@@ -34,7 +34,7 @@ async function validateAdminToken() {
 }
 
 export const listOfficesPublic = createServerFn({ method: "GET" }).handler(async () => {
-  const [offices] = await mysqlPool.execute<RowDataPacket[]>(
+  const [offices] = await databasePool.execute<RowDataPacket[]>(
     `SELECT id, name, town, route_id, branch_id
        FROM codeta_subhead_offices ORDER BY name`,
   );
@@ -58,7 +58,7 @@ export const subheadLogin = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data }) => {
-    const [offices] = await mysqlPool.execute<RowDataPacket[]>(
+    const [offices] = await databasePool.execute<RowDataPacket[]>(
       `SELECT id, access_code_hash, access_code_salt
          FROM codeta_subhead_offices WHERE id = ? LIMIT 1`,
       [data.office_id],
@@ -67,7 +67,7 @@ export const subheadLogin = createServerFn({ method: "POST" })
     if (!office) return { ok: false as const, reason: "Office not found" };
 
     const ipHash = sha256(clientIp());
-    const [attempts] = await mysqlPool.execute<RowDataPacket[]>(
+    const [attempts] = await databasePool.execute<RowDataPacket[]>(
       `SELECT COUNT(*) AS count FROM codeta_subhead_login_attempts
         WHERE office_id = ? AND attempted_at >= ?`,
       [office.id, new Date(Date.now() - ATTEMPT_WINDOW_MS)],
@@ -77,14 +77,14 @@ export const subheadLogin = createServerFn({ method: "POST" })
     }
 
     if (!safeHashEqual(hashCode(data.code, office.access_code_salt), office.access_code_hash)) {
-      await mysqlPool.execute(
+      await databasePool.execute(
         "INSERT INTO codeta_subhead_login_attempts (office_id, ip_hash) VALUES (?, ?)",
         [office.id, ipHash],
       );
       return { ok: false as const, reason: "Wrong access code" };
     }
 
-    const connection = await mysqlPool.getConnection();
+    const connection = await databasePool.getConnection();
     try {
       await connection.beginTransaction();
       await connection.execute("SELECT id FROM codeta_subhead_offices WHERE id = ? FOR UPDATE", [
@@ -126,13 +126,13 @@ export const subheadLogin = createServerFn({ method: "POST" })
 export const subheadHeartbeat = createServerFn({ method: "POST" })
   .validator((input: unknown) => z.object({ device_token: z.string().min(10) }).parse(input))
   .handler(async ({ data }) => {
-    const [result] = await mysqlPool.execute(
+    const [result] = await databasePool.execute(
       `UPDATE codeta_subhead_sessions
           SET last_seen_at = CURRENT_TIMESTAMP
         WHERE device_token_hash = ? AND last_seen_at >= ?`,
       [sha256(data.device_token), new Date(Date.now() - IDLE_MS)],
     );
-    const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+    const [rows] = await databasePool.execute<RowDataPacket[]>(
       "SELECT office_id FROM codeta_subhead_sessions WHERE device_token_hash = ?",
       [sha256(data.device_token)],
     );
@@ -145,7 +145,7 @@ export const subheadHeartbeat = createServerFn({ method: "POST" })
 export const subheadLogout = createServerFn({ method: "POST" })
   .validator((input: unknown) => z.object({ device_token: z.string().min(10) }).parse(input))
   .handler(async ({ data }) => {
-    await mysqlPool.execute("DELETE FROM codeta_subhead_sessions WHERE device_token_hash = ?", [
+    await databasePool.execute("DELETE FROM codeta_subhead_sessions WHERE device_token_hash = ?", [
       sha256(data.device_token),
     ]);
     return { ok: true };
@@ -154,7 +154,7 @@ export const subheadLogout = createServerFn({ method: "POST" })
 export const getSubheadMapData = createServerFn({ method: "POST" })
   .validator((input: unknown) => z.object({ device_token: z.string().min(10) }).parse(input))
   .handler(async ({ data }) => {
-    const [sessions] = await mysqlPool.execute<RowDataPacket[]>(
+    const [sessions] = await databasePool.execute<RowDataPacket[]>(
       `SELECT office_id FROM codeta_subhead_sessions
         WHERE device_token_hash = ? AND last_seen_at >= ? LIMIT 1`,
       [sha256(data.device_token), new Date(Date.now() - IDLE_MS)],
@@ -162,19 +162,19 @@ export const getSubheadMapData = createServerFn({ method: "POST" })
     const session = sessions[0];
     if (!session) return { ok: false as const, reason: "Session expired" };
 
-    const [officeRows] = await mysqlPool.execute<RowDataPacket[]>(
+    const [officeRows] = await databasePool.execute<RowDataPacket[]>(
       `SELECT id, branch_id FROM codeta_subhead_offices WHERE id = ? LIMIT 1`,
       [session.office_id],
     );
     const currentOffice = officeRows[0];
     if (!currentOffice) return { ok: false as const, reason: "Office no longer exists" };
 
-    const [offices] = await mysqlPool.execute<RowDataPacket[]>(
+    const [offices] = await databasePool.execute<RowDataPacket[]>(
       `SELECT id, name, town, lat, lng, route_id, branch_id
          FROM codeta_subhead_offices WHERE branch_id = ? ORDER BY name`,
       [currentOffice.branch_id],
     );
-    const [loads] = await mysqlPool.execute<RowDataPacket[]>(
+    const [loads] = await databasePool.execute<RowDataPacket[]>(
       `SELECT route_id, recorded_at, number_plate, overload
          FROM codeta_loads WHERE branch_id = ? AND recorded_at >= ?
          ORDER BY recorded_at DESC`,
@@ -222,14 +222,14 @@ export const adminListOffices = createServerFn({ method: "POST" })
   .validator((input: unknown) => z.object({ access_token: z.string().optional() }).parse(input))
   .handler(async () => {
     await validateAdminToken();
-    const [offices] = await mysqlPool.execute<RowDataPacket[]>(
+    const [offices] = await databasePool.execute<RowDataPacket[]>(
       "SELECT id, route_id, branch_id, name, town, lat, lng FROM codeta_subhead_offices ORDER BY name",
     );
-    const [sessions] = await mysqlPool.execute<RowDataPacket[]>(
+    const [sessions] = await databasePool.execute<RowDataPacket[]>(
       `SELECT id, office_id, user_agent, last_seen_at
          FROM codeta_subhead_sessions ORDER BY last_seen_at DESC`,
     );
-    const [routes] = await mysqlPool.execute<RowDataPacket[]>(
+    const [routes] = await databasePool.execute<RowDataPacket[]>(
       "SELECT id, name, code, branch_id FROM codeta_routes ORDER BY name",
     );
     return {
@@ -275,7 +275,7 @@ export const adminCreateOffice = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     await validateAdminToken();
     const salt = randomBytes(16).toString("hex");
-    await mysqlPool.execute(
+    await databasePool.execute(
       `INSERT INTO codeta_subhead_offices
         (id, route_id, branch_id, name, town, lat, lng, access_code_hash, access_code_salt)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -321,13 +321,13 @@ export const adminUpdateOffice = createServerFn({ method: "POST" })
     }
     const fields = Object.keys(patch);
     if (!fields.length) throw new Error("No office changes provided.");
-    await mysqlPool.execute(
+    await databasePool.execute(
       `UPDATE codeta_subhead_offices SET ${fields.map((field) => `\`${field}\` = ?`).join(", ")} WHERE id = ?`,
       [...fields.map((field) => patch[field]), data.id],
     );
     if (data.code) {
-      await mysqlPool.execute("DELETE FROM codeta_subhead_sessions WHERE office_id = ?", [data.id]);
-      await mysqlPool.execute("DELETE FROM codeta_subhead_login_attempts WHERE office_id = ?", [
+      await databasePool.execute("DELETE FROM codeta_subhead_sessions WHERE office_id = ?", [data.id]);
+      await databasePool.execute("DELETE FROM codeta_subhead_login_attempts WHERE office_id = ?", [
         data.id,
       ]);
     }
@@ -340,7 +340,7 @@ export const adminDeleteOffice = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     await validateAdminToken();
-    await mysqlPool.execute("DELETE FROM codeta_subhead_offices WHERE id = ?", [data.id]);
+    await databasePool.execute("DELETE FROM codeta_subhead_offices WHERE id = ?", [data.id]);
     return { ok: true };
   });
 
@@ -350,6 +350,6 @@ export const adminKickSession = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     await validateAdminToken();
-    await mysqlPool.execute("DELETE FROM codeta_subhead_sessions WHERE id = ?", [data.id]);
+    await databasePool.execute("DELETE FROM codeta_subhead_sessions WHERE id = ?", [data.id]);
     return { ok: true };
   });

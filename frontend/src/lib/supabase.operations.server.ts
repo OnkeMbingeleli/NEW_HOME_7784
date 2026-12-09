@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { ResultSetHeader, RowDataPacket } from "@/lib/database.server";
 import { z } from "zod";
 import { currentUser, requireAdmin, requireUser } from "@/lib/auth.server";
-import { mysqlPool } from "@/lib/mysql.server";
+import { databasePool } from "@/lib/supabase.server";
 import { startOfSastDay } from "@/lib/time";
 
 const TABLES = [
@@ -152,7 +152,7 @@ function sqlColumns(table: TableName, columns: string) {
 }
 
 async function archiveInactiveDrivers() {
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     const [drivers] = await connection.execute<RowDataPacket[]>(
@@ -473,13 +473,13 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
     const countLimit = input.limit === undefined ? [] : [input.limit];
     let countRows: RowDataPacket[] = [];
     if (input.count) {
-      [countRows] = await mysqlPool.execute<RowDataPacket[]>(
+      [countRows] = await databasePool.execute<RowDataPacket[]>(
         `SELECT COUNT(*) AS count FROM \`${table}\` ${where.sql}`,
         where.params,
       );
     }
     if (input.head) return { data: null, count: countRows[0]?.count ?? null };
-    const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+    const [rows] = await databasePool.execute<RowDataPacket[]>(
       `SELECT ${sqlColumns(input.table, input.columns)} FROM \`${table}\` ${where.sql}${order}${limit}`,
       [...where.params, ...countLimit],
     );
@@ -488,7 +488,7 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
   }
 
   if (input.op === "insert") {
-    const connection = await mysqlPool.getConnection();
+    const connection = await databasePool.getConnection();
     try {
       await connection.beginTransaction();
       if (
@@ -733,7 +733,7 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
     const names = Object.keys(values);
     if (!names.length) throw new Error("No values to update.");
     const approveOwner = input.table === "owners" && values.status === "approved";
-    const [result] = await mysqlPool.execute<ResultSetHeader>(
+    const [result] = await databasePool.execute<ResultSetHeader>(
       `UPDATE \`${table}\` SET ${names.map((name) => `${sqlColumn(input.table, name)} = ?`).join(", ")}${approveOwner ? ", owner_code = COALESCE(owner_code, ?)" : ""} ${where.sql}`,
       [
         ...names.map((name) => sqlValue(values[name])),
@@ -746,7 +746,7 @@ async function runQuery(input: z.infer<typeof operationSchema>): Promise<QueryRe
 
   const actor = await requireAdmin();
   const where = buildWhere(input.filters, input.table);
-  const connection = await mysqlPool.getConnection();
+  const connection = await databasePool.getConnection();
   try {
     await connection.beginTransaction();
     if (input.table === "user_roles") {
@@ -825,7 +825,7 @@ export const rpcCodeta = createServerFn({ method: "POST" })
         })
         .parse(data.args);
       const id = randomUUID();
-      await mysqlPool.execute(
+      await databasePool.execute(
         `INSERT INTO codeta_drivers (id, branch_id, driver_code, full_name, id_number, phone, created_by)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -854,7 +854,7 @@ export const rpcCodeta = createServerFn({ method: "POST" })
             .optional(),
         })
         .parse(data.args);
-      const connection = await mysqlPool.getConnection();
+      const connection = await databasePool.getConnection();
       try {
         await connection.beginTransaction();
         const [drivers] = await connection.execute<RowDataPacket[]>(
@@ -921,7 +921,7 @@ export const rpcCodeta = createServerFn({ method: "POST" })
           vehicle_sticker_token: z.string().uuid(),
         })
         .parse(data.args);
-      const connection = await mysqlPool.getConnection();
+      const connection = await databasePool.getConnection();
       const shiftId = randomUUID();
       try {
         await connection.beginTransaction();
@@ -995,7 +995,7 @@ export const rpcCodeta = createServerFn({ method: "POST" })
         throw new Error("Marshal access is required.");
       }
       const shiftId = z.string().uuid().parse(data.args.shift_id);
-      const connection = await mysqlPool.getConnection();
+      const connection = await databasePool.getConnection();
       try {
         await connection.beginTransaction();
         const [shifts] = await connection.execute<RowDataPacket[]>(
@@ -1031,7 +1031,7 @@ export const rpcCodeta = createServerFn({ method: "POST" })
       if (!user.roles.some((role) => ["marshal", "patroller"].includes(role)) && !isStaff(user))
         throw new Error("Marshal or patroller access is required.");
       const plate = z.string().min(3).max(24).parse(data.args.p_number_plate).trim().toUpperCase();
-      const [rows] = await mysqlPool.execute<RowDataPacket[]>(
+      const [rows] = await databasePool.execute<RowDataPacket[]>(
         `SELECT id, number_plate, primary_route_id, seats, active
            FROM codeta_vehicles WHERE number_plate = ? LIMIT 1`,
         [plate],
@@ -1064,7 +1064,7 @@ export const rpcCodeta = createServerFn({ method: "POST" })
       .max(20)
       .parse(data.args.p_vehicles);
 
-    const connection = await mysqlPool.getConnection();
+    const connection = await databasePool.getConnection();
     const ownerId = randomUUID();
     try {
       await connection.beginTransaction();

@@ -14,18 +14,17 @@ import {
   Loader2,
   LockKeyhole,
   Mail,
-  ScanLine,
   ShieldCheck,
   Truck,
   X,
 } from "lucide-react";
 import { signIn } from "@/lib/auth.functions";
-import { useAuth } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import { listOfficesPublic, subheadLogin } from "@/lib/subhead.functions";
 import { CodetaBrand } from "@/components/CodetaBrand";
 import { JourneyIllustration } from "@/components/MovementVisuals";
 
-type LoginRole = "marshal" | "route_office" | "patroller" | "scanner" | "head_office";
+type LoginRole = "marshal" | "route_office" | "patroller" | "head_office";
 const ROLES = [
   { id: "marshal", label: "Marshal", icon: Truck, description: "Log loads. Keep the rank moving." },
   {
@@ -38,13 +37,7 @@ const ROLES = [
     id: "patroller",
     label: "Patroller",
     icon: ShieldCheck,
-    description: "Safer vehicles. Safer journeys.",
-  },
-  {
-    id: "scanner",
-    label: "Scanner",
-    icon: ScanLine,
-    description: "Check long-distance passenger papers.",
+    description: "Safer vehicles, safer journeys, and passenger-paper checks.",
   },
   {
     id: "head_office",
@@ -78,6 +71,21 @@ export function LoginExperience() {
   const useOfficeCode = isOffice && !officeAccountLogin;
   const role = ROLES.find((item) => item.id === selectedRole)!;
 
+  function serverErrorMessage(reason: unknown, fallback: string) {
+    console.error("Workspace server request failed:", reason);
+    const message = reason instanceof Error ? reason.message : "";
+    if (/DATABASE_URL/i.test(message)) {
+      return "Supabase is not configured. Set DATABASE_URL in .env.supabase and restart the app.";
+    }
+    if (/SELF_SIGNED_CERT|CERT_|certificate/i.test(message)) {
+      return "The secure Supabase connection could not be verified. Configure a trusted database CA certificate.";
+    }
+    if (/ENOTFOUND|ETIMEDOUT|ECONNREFUSED|ECONNRESET/i.test(message)) {
+      return "Supabase could not be reached. Check the database host, network, and .env.supabase settings.";
+    }
+    return fallback;
+  }
+
   useEffect(() => {
     if (!isOffice) return;
     let cancelled = false;
@@ -87,8 +95,12 @@ export function LoginExperience() {
       .then((result) => {
         if (!cancelled) setOffices(result.offices);
       })
-      .catch(() => {
-        if (!cancelled) setOfficeError("We couldn’t load your offices. Please try again.");
+      .catch((reason) => {
+        if (!cancelled) {
+          setOfficeError(
+            serverErrorMessage(reason, "We couldn’t load your offices. Please try again."),
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) setOfficesLoading(false);
@@ -133,12 +145,10 @@ export function LoginExperience() {
         selectedRole === "marshal"
           ? user.roles.includes("marshal")
           : selectedRole === "patroller"
-            ? user.roles.includes("patroller")
-            : selectedRole === "scanner"
-              ? user.roles.includes("scanner")
-              : selectedRole === "route_office"
-                ? user.roles.includes("route_office")
-                : user.roles.some((r) => ["management", "super_admin", "master_key"].includes(r));
+            ? user.roles.includes("patroller") || user.roles.includes("scanner")
+            : selectedRole === "route_office"
+              ? user.roles.includes("route_office")
+              : user.roles.some((r) => ["management", "super_admin", "master_key"].includes(r));
       if (!allowed) {
         await signOut();
         setError("This account isn’t assigned to this workspace. Choose your assigned role.");
@@ -150,12 +160,12 @@ export function LoginExperience() {
             ? "/marshal"
             : selectedRole === "patroller"
               ? "/patroller"
-              : selectedRole === "route_office" || selectedRole === "scanner"
+              : selectedRole === "route_office"
                 ? "/long-distance"
                 : "/admin",
       });
-    } catch {
-      setError("We couldn’t sign you in. Check your connection and try again.");
+    } catch (reason) {
+      setError(serverErrorMessage(reason, "We couldn’t sign you in. Please try again."));
     } finally {
       setBusy(false);
     }

@@ -2,7 +2,7 @@ node_modules
 dist
 .output
 .vinxi
-pnpm-lock.yaml
+.tanstack
+.wrangler
 package-lock.json
-bun.lock
-routeTree.gen.ts
+generated
